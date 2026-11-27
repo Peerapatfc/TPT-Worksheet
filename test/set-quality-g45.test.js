@@ -98,3 +98,23 @@ describe('matching / sorting instructions follow the page content', () => {
     expect(text).toContain('Match each fraction to an equivalent fraction.')
   })
 })
+
+describe('shapes: no answer box on shade items', () => {
+  const plan = { setTitle: 'Fraction Equivalence Worksheets', gradeLevel: 'Grade 4', subject: 'Math', themeColor: '#1B4F8A', pageCount: 25 }
+  const pg = { pageNum: 9, type: 'worksheet', filename: 'shade-and-simplify-fractions', content: { title: 'Shade and Simplify Fractions' } }
+  const shade = (parts, shaded) => ({ kind: 'fraction', shape: 'bar', parts, shaded, ask: 'shade' })
+  const name = (parts, shaded) => ({ kind: 'fraction', shape: 'circle', parts, shaded, ask: 'name' })
+  const answers = (out) => out.boxes.filter(b => b.kind === 'answer')
+
+  it('draws an answer box only for the items that are not shaded', () => {
+    const out = renderLayout('shapes', plan, pg, { items: [shade(4, 2), name(6, 3), shade(8, 6), name(3, 1)] })
+    expect(answers(out)).toHaveLength(2)
+  })
+
+  it('an all-shade page has no answer boxes and does not mention a box', () => {
+    const out = renderLayout('shapes', plan, pg, { items: [shade(4, 2), shade(6, 3), shade(8, 6)] })
+    expect(answers(out)).toHaveLength(0)
+    const text = [...out.svg.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map(m => m[1]).join(' ')
+    expect(text).not.toMatch(/\bbox\b/)
+  })
+})

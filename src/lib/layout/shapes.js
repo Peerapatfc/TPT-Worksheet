@@ -107,10 +107,12 @@ function cardRow(items, startNum, cols, s, pal) {
       const qa = items.map(shapeItemQA)
       const lines = qa.map(q => wrapText(q.question, textW, qs, { bold: true }))
       const nLines = Math.max(...lines.map(l => l.length))
-      const boxH = s * 1.9
-      const boxW = Math.min(textW, Math.max(s * 5, ...qa.map(q => measureText(q.answer, s) + s * 2)))
+      // Shading the shape IS the answer of a shade item: it gets no answer box.
+      const boxed = items.map(it => !isShadeItem(it))
+      const boxH = boxed.some(Boolean) ? s * 1.9 : 0
+      const boxW = Math.min(textW, Math.max(s * 5, ...qa.filter((_, i) => boxed[i]).map(q => measureText(q.answer, s) + s * 2)))
       const textH = Math.max(2 * r, r + qs * 0.36 + (nLines - 1) * lh + DESC * qs)
-      const h = pad + fig + s * 0.4 + textH + s * 0.5 + boxH + pad
+      const h = pad + fig + s * 0.4 + textH + (boxH ? s * 0.5 + boxH : 0) + pad
       return {
         h,
         lines: nLines,
@@ -134,6 +136,7 @@ function cardRow(items, startNum, cols, s, pal) {
               svg += textEl(cx + pad + tx, t0 + j * lh, l, { size: qs, weight: 'bold', fill: '#222' })
               boxes.push(textBox(cx + pad + tx, t0 + j * lh, w, qs))
             })
+            if (!boxed[i]) return
             const by = y + h - pad - boxH
             svg += answerBox(cx + (cw - boxW) / 2, by, boxW, boxH, pal.c)
             boxes.push({ kind: 'answer', x: cx + (cw - boxW) / 2, y: by, w: boxW, h: boxH })
@@ -145,6 +148,8 @@ function cardRow(items, startNum, cols, s, pal) {
   }
 }
 
+const isShadeItem = (it) => it.kind === 'fraction' && it.ask === 'shade'
+
 /** Columns per row for n items. Pure. */
 export const shapeColumns = (n) => (n <= 2 ? n : n === 4 ? 2 : 3)
 
@@ -153,10 +158,12 @@ export function shapesPageSvg(plan, pg, spec) {
   const cols = shapeColumns(spec.items.length)
   const rows = []
   for (let i = 0; i < spec.items.length; i += cols) rows.push(spec.items.slice(i, i + cols))
-  const shade = spec.items.some(it => it.kind === 'fraction' && it.ask === 'shade')
+  const shade = spec.items.filter(isShadeItem).length
   return page(plan, pg, {
     art: null,
-    instructionText: shade ? 'Look at each shape. Shade or answer as asked, then write your answer in the box.' : 'Look at each picture. Write your answer in the box.',
+    instructionText: shade === spec.items.length ? 'Look at each shape. Shade the parts as asked.'
+      : shade ? 'Look at each shape. Shade the parts as asked, or write your answer in the box.'
+        : 'Look at each picture. Write your answer in the box.',
     blocksFor: (s, pal) => rows.map((row, i) => cardRow(row, i * cols + 1, cols, s, pal)),
   })
 }
