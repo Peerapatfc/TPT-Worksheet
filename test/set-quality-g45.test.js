@@ -7,6 +7,9 @@ import { validateLayoutSpec, numericValue } from '../src/lib/layout/specs.js'
 import { normalizeHybridPage, validateHybridPage } from '../src/steps/hybrid-content.js'
 import { renderLayout } from '../src/lib/layout/index.js'
 import { NBSP } from '../src/lib/layout/measure.js'
+import { chartPageSvg, chartUnit } from '../src/lib/chart-page.js'
+import { chartLayoutPageSvg, renderChartPageSvg } from '../src/lib/layout/chart.js'
+import { assertLayout } from './helpers/layout.js'
 
 describe('multiple choice: distractor equal to the answer', () => {
   const mc = (question, options, answer) => ({ questions: [{ num: 1, question, options, answer }] })
@@ -116,5 +119,73 @@ describe('shapes: no answer box on shade items', () => {
     expect(answers(out)).toHaveLength(0)
     const text = [...out.svg.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map(m => m[1]).join(' ')
     expect(text).not.toMatch(/\bbox\b/)
+  })
+})
+
+describe('chart page: key text and shared frame', () => {
+  const plan = { setTitle: 'Fraction Equivalence Worksheets', gradeLevel: 'Grade 4', subject: 'Math', themeColor: '#1B4F8A', pageCount: 25 }
+  const qs = [1, 2, 3, 4, 5].map(n => ({ num: n, question: `How many pizzas did Class ${n} share?`, answer: String(n) }))
+  const chartPage = (chart, questions = qs) => ({ pageNum: 16, type: 'worksheet', filename: 'fraction-equivalence-picture-graph', content: { title: 'Fraction Equivalence Picture Graph', chart, questions } })
+  const picto = (unit, values = [3, 5, 2, 4]) => ({ type: 'pictograph', title: 'Pizzas Shared', icon: 'circle', unit, categories: values.map((value, i) => ({ label: `Class ${i + 1}`, value })) })
+  const texts = (svg) => [...svg.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map(m => m[1])
+  const count = (svg, cls) => (svg.match(new RegExp(`class="${cls}"`, 'g')) ?? []).length
+
+  it('chartUnit strips a key sentence the model wrote into the unit', () => {
+    expect(chartUnit('Each circle = 1 item')).toBe('item')
+    expect(chartUnit('each star = 1 pizza')).toBe('pizza')
+    expect(chartUnit('= 1 apple')).toBe('apple')
+    expect(chartUnit('1 book')).toBe('book')
+    expect(chartUnit('acorns')).toBe('acorns')
+    expect(chartUnit('')).toBe('')
+    expect(chartUnit(undefined)).toBe('')
+  })
+
+  it('the pictograph key says "Each <icon> = 1 <unit>" once', () => {
+    for (const svg of [chartPageSvg(plan, chartPage(picto('Each circle = 1 item'))), renderChartPageSvg(plan, chartPage(picto('Each circle = 1 item')))]) {
+      const t = texts(svg)
+      expect(t).toContain('Each')
+      expect(t).toContain('= 1 item')
+      expect(t.join(' ')).not.toMatch(/Each circle|= 1 Each|=.*=/)
+      expect(count(svg, 'chart-key')).toBe(1)
+    }
+  })
+
+  it('uses the same frame/header as the other hybrid layout pages', () => {
+    const svg = renderChartPageSvg(plan, chartPage(picto('pizzas')))
+    const t = texts(svg).join(' ').replace(new RegExp(NBSP, 'g'), ' ')
+    expect(t).toContain('Name:')
+    expect(t).toContain('Grade 4 | Worksheet: Fraction Equivalence Picture Graph')
+    expect(t).toContain('Use the picture graph to answer the questions.')
+    expect(t).toContain('How many pizzas did Class 3 share?')
+    expect(count(svg, 'chart-icon')).toBe(14)
+  })
+
+  it('places the chart and questions without overlap, icons inside the content column', () => {
+    const out = chartLayoutPageSvg(plan, chartPage(picto('pizzas', [12, 11, 3, 12, 7, 9])))
+    assertLayout(out)
+    const icons = [...out.svg.matchAll(/<circle cx="([\d.]+)" cy="[\d.]+" r="([\d.]+)" [^>]*class="chart-icon"/g)]
+    expect(icons).toHaveLength(54)
+    // the 12-icon rows stay inside the content column (they used to run off the right edge)
+    for (const [, cx, r] of icons) expect(Number(cx) + Number(r)).toBeLessThanOrEqual(906)
+  })
+
+  it('the legacy page keeps 12-icon rows inside its chart box too', () => {
+    const svg = chartPageSvg(plan, chartPage(picto('pizzas', [12, 11, 3, 12, 7, 9])))
+    for (const [, cx, r] of svg.matchAll(/<circle cx="([\d.]+)" cy="[\d.]+" r="([\d.]+)" [^>]*class="chart-icon"/g)) expect(Number(cx) + Number(r)).toBeLessThanOrEqual(944)
+  })
+
+  it('renders bar and table charts in the new frame too', () => {
+    const bar = renderChartPageSvg(plan, chartPage({ type: 'bar', title: 'Pizzas', unit: 'Each bar = 1 pizza', categories: [{ label: 'A', value: 4 }, { label: 'B', value: 7 }] }))
+    expect(count(bar, 'chart-bar')).toBe(2)
+    expect(bar).toContain('Number of pizza')
+    const table = renderChartPageSvg(plan, chartPage({ type: 'table', title: 'Pizzas', labelHeader: 'Class', valueHeader: 'Pizzas', categories: [{ label: 'A', value: 4 }, { label: 'B', value: 7 }] }))
+    expect(count(table, 'chart-row')).toBe(2)
+    expect(table).toContain('Name:')
+  })
+
+  it('falls back to the legacy chart page when the questions cannot fit', () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ num: i + 1, question: `A long question number ${i + 1} about the picture graph that wraps over a few lines of text on the page?`, answer: 'A sentence-long answer that needs writing lines under the question.' }))
+    const svg = renderChartPageSvg(plan, chartPage(picto('pizzas'), many))
+    expect(svg).toContain('Page 16 of 25')
   })
 })

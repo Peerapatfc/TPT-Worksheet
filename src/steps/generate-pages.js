@@ -6,7 +6,8 @@ import { mapWithConcurrency } from '../lib/concurrency.js'
 import { recordUsage } from '../lib/cost-tracker.js'
 import { addReviewNote } from '../lib/review-notes.js'
 import { answerKeySvg, renderSvg } from '../lib/svg-templates.js'
-import { chartPageSvg, validateChart } from '../lib/chart-page.js'
+import { validateChart } from '../lib/chart-page.js'
+import { renderChartPageSvg } from '../lib/layout/chart.js'
 import { useHybridCover, renderHybridCover, renderTextCover } from '../lib/hybrid-cover.js'
 import { renderHybridPage } from '../lib/hybrid-page.js'
 import { isHybridRenderer, isHybridOnly } from '../config/renderer.js'
@@ -137,7 +138,7 @@ export async function generatePages(plan, { env = process.env } = {}) {
   let next = 0
   return Promise.all(plan.pages.map(async page => {
     if (isChartPage(page)) {
-      const buffer = await renderSvg(chartPageSvg(plan, page))
+      const buffer = await renderSvg(renderChartPageSvg(plan, page))
       console.log(`Rendered chart page ${page.pageNum}/${plan.pageCount}: ${page.filename} (${page.content.chart.type})`)
       return { ...page, buffer }
     }
