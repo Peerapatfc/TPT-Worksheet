@@ -5,6 +5,8 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { validateLayoutSpec, numericValue } from '../src/lib/layout/specs.js'
 import { normalizeHybridPage, validateHybridPage } from '../src/steps/hybrid-content.js'
+import { renderLayout } from '../src/lib/layout/index.js'
+import { NBSP } from '../src/lib/layout/measure.js'
 
 describe('multiple choice: distractor equal to the answer', () => {
   const mc = (question, options, answer) => ({ questions: [{ num: 1, question, options, answer }] })
@@ -57,5 +59,42 @@ describe('multiple choice: distractor equal to the answer', () => {
     }
     const issues = validateHybridPage(normalizeHybridPage(raw))
     expect(issues.join(' | ')).toMatch(/equal to the answer/)
+  })
+})
+
+describe('matching / sorting instructions follow the page content', () => {
+  const svgText = (svg) => [...svg.matchAll(/<text [^>]*>([^<]*)<\/text>/g)].map(m => m[1]).join(' ').replace(new RegExp(NBSP, 'g'), ' ')
+  const mathPlan = { setTitle: 'Fraction Equivalence Worksheets', gradeLevel: 'Grade 4', subject: 'Math', themeColor: '#1B4F8A', pageCount: 25 }
+  const pg = (pageNum, title) => ({ pageNum, type: 'worksheet', filename: title.toLowerCase().replace(/\W+/g, '-'), content: { title } })
+  const pairs = { pairs: [{ term: '1/2', match: '2/4' }, { term: '1/3', match: '2/6' }, { term: '3/4', match: '6/8' }, { term: '2/5', match: '4/10' }] }
+  const sort = { categories: ['Less than 1/2', 'More than 1/2'], items: [{ word: '1/3', category: 'Less than 1/2' }, { word: '1/4', category: 'Less than 1/2' }, { word: '3/4', category: 'More than 1/2' }, { word: '5/6', category: 'More than 1/2' }] }
+
+  it('a math matching page gets the neutral instruction, not word/meaning', () => {
+    const text = svgText(renderLayout('matching', mathPlan, pg(3, 'Equivalent Fraction Matching'), pairs).svg)
+    expect(text).toContain('Match each item on the left to its partner on the right.')
+    expect(text).not.toMatch(/\bword\b|meaning/i)
+  })
+
+  it('a vocabulary matching page keeps the word/meaning wording', () => {
+    const text = svgText(renderLayout('matching', mathPlan, pg(3, 'Fraction Vocabulary Words'), pairs).svg)
+    expect(text).toContain('Draw a line from each word to its meaning.')
+  })
+
+  it('a math sorting page sorts items into groups, not words', () => {
+    const text = svgText(renderLayout('sorting', mathPlan, pg(5, 'Comparing Fractions Sorting'), sort).svg)
+    expect(text).toContain('Sort each item into the correct group.')
+    expect(text).toContain('Items to Sort')
+    expect(text).not.toMatch(/\bwords?\b/i)
+  })
+
+  it('a word-family sorting page keeps the word wording', () => {
+    const text = svgText(renderLayout('sorting', mathPlan, pg(5, 'Sort the Word Families'), sort).svg)
+    expect(text).toContain('Read each word in the box.')
+    expect(text).toContain('Words to Sort')
+  })
+
+  it('a page-provided instruction wins', () => {
+    const text = svgText(renderLayout('matching', mathPlan, pg(3, 'Equivalent Fraction Matching'), { ...pairs, instruction: 'Match each fraction to an equivalent fraction.' }).svg)
+    expect(text).toContain('Match each fraction to an equivalent fraction.')
   })
 })

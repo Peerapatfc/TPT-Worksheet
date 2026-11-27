@@ -27,6 +27,19 @@ export const textBox = (x, baseline, w, s, kind = 'text') => ({ kind, x, y: base
 /** Page title shown in the header ("Worksheet: Addition Facts"). */
 export const pageTitle = (page) => cleanText(page.content?.title || page.title || String(page.filename ?? '').replace(/[-_]+/g, ' ')).trim()
 
+// A page about words (vocabulary, word families, spelling, definitions) — the only
+// pages where matching/sorting instructions may say "word" / "meaning".
+const VOCAB_PAGE = /\b(vocab\w*|words?|definitions?|meanings?|spelling|sight words?|glossary|phonics|rhym\w*|synonyms?|antonyms?|homophones?|prefix\w*|suffix\w*|compound words?|nouns?|verbs?|adjectives?)\b/i
+
+/** True when the page's title/filename says it is about words. Pure. */
+export const isVocabPage = (pg) => VOCAB_PAGE.test(`${pageTitle(pg)} ${String(pg?.filename ?? '').replace(/[-_]+/g, ' ')}`)
+
+/** A page-provided instruction (spec.instruction), when it is a usable string. Pure. */
+export const specInstruction = (spec) => {
+  const t = cleanText(spec?.instruction ?? '').trim()
+  return t && t.length <= 160 ? t : null
+}
+
 // ── Frame: background, card, header band, name/date pill, corner motifs ───────
 export function frame(plan, page, pal, motifName) {
   const { c, accent, pale } = pal
