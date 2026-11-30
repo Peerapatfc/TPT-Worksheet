@@ -70,6 +70,9 @@ export function buildColoringPrompt(subject) {
   return `${head}${s}${tail}`
 }
 
+/** Generic text-free prompt in the same style, for a prompt FLUX keeps flagging as NSFW. Pure. */
+export const safeFallbackPrompt = (prompt) => (String(prompt).startsWith(COLORING_STYLE) ? buildColoringPrompt('a friendly cartoon animal') : buildPageIllustrationPrompt(DEFAULT_SUBJECT))
+
 const promptKey = (p) => String(p).toLowerCase().replace(/\s+/g, ' ').trim()
 
 /**
@@ -82,7 +85,7 @@ const promptKey = (p) => String(p).toLowerCase().replace(/\s+/g, ' ').trim()
  * @returns {{ get(prompt: string): Promise<{ href: string, width: number, height: number }>, calls: () => number }}
  */
 export function createIllustrationProvider({
-  generate = (prompt) => generateIllustration(prompt, { bucket: 'page_illustration' }),
+  generate = (prompt) => generateIllustration(prompt, { bucket: 'page_illustration', fallbackPrompt: safeFallbackPrompt(prompt) }),
   prepare = prepareIllustration,
   concurrency = 2,
 } = {}) {
