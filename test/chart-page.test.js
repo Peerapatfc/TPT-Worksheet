@@ -86,7 +86,7 @@ describe('chart page routing', () => {
 
 describe('validateSchema with charts', () => {
   it('reports chart problems so generateContent retries', () => {
-    const qs = Array.from({ length: 4 }, (_, i) => ({ num: i + 1, question: 'q', answer: 'a' }))
+    const qs = Array.from({ length: 4 }, (_, i) => ({ num: i + 1, question: 'q', answer: '4' }))
     const issues = validateSchema({ pages: [{ pageNum: 2, questions: qs, chart: { type: 'pictograph', title: 't', categories: cats(20, 1) } }] }, [{ pageNum: 2 }])
     expect(issues).toEqual(['page 2 chart value for "Cat 1" must be a whole number 0–12 (got 20)'])
   })

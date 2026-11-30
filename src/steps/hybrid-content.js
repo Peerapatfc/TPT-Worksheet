@@ -22,7 +22,7 @@ import { cleanText, LayoutOverflowError } from '../lib/layout/measure.js'
 import { renderLayout } from '../lib/layout/index.js'
 import { validateChart, repairChart, CHART_TYPES, CHART_ICONS, CHART_LIMITS } from '../lib/chart-page.js'
 import { mapWithConcurrency } from '../lib/concurrency.js'
-import { isOpenEndedQuestion, isLayoutQuestion, chunk, recheckWithSplit, recheckConcurrency, RECHECK_PAGES_PER_CALL } from './generate-content.js'
+import { isOpenEndedQuestion, noPrintedOptionsIssue, isLayoutQuestion, chunk, recheckWithSplit, recheckConcurrency, RECHECK_PAGES_PER_CALL } from './generate-content.js'
 
 export const HYBRID_LAYOUTS = ['questions', 'fill_blank', 'multiple_choice', 'matching', 'sorting', 'labeling', 'table_fill', 'shapes', 'activity_art', 'chart']
 // Groq free tier: 8000 TPM for gpt-oss-120b, counted as prompt + max_tokens. The
@@ -384,7 +384,7 @@ export function buildHybridContentPrompt(plan, pages, feedback = new Map(), sugg
 Set: "${plan.setTitle}" | Grade: ${plan.gradeLevel} | Subject: ${plan.subject}
 
 Every page is typeset by code from the structured data you return. Pick ONE layout per page and fill ONLY that layout's fields (leave the others out):
-- questions: questions [{num, question, answer}], ${qMin}–${qMax} items. Short-answer knowledge questions or word problems.
+- questions: questions [{num, question, answer}], ${qMin}–${qMax} items. Short-answer knowledge questions or word problems (no options are printed, so never "Which of the following…" and never a letter answer).
 - multiple_choice: questions [{num, question, options (2–4), answer}], ${qMin}–${qMax} items — the questions list is never empty, and each item carries its own options. answer = the letter (A–D) of the one correct option; options distinct.
 - fill_blank: wordBank (the answers, ≤3 words each) + sentences [{num, sentence, answer}], ${qMin}–${qMax} items. Each sentence contains "___" where its answer goes and never contains the answer itself; every answer is in wordBank.
 - matching: pairs [{term, match}], 4–8 pairs. term ≤${LIMITS.term} chars, match ≤12 words (a definition, unique fact or word). Code shuffles the right column.
@@ -392,7 +392,7 @@ Every page is typeset by code from the structured data you return. Pick ONE layo
 - labeling: subject (one concrete thing drawn large, e.g. "a sunflower plant") + labels [{word, clue}], 4–6 labels. The student writes the word from the word bank next to each numbered clue. A clue describes the part's job or look in words and never contains its word.
 - table_fill: columns (2–4 headers) + rows (3–6 rows, each the same length as columns). A blank cell is written as its answer in square brackets, e.g. ["Cat", "4", "[8]"]. Every blank must follow from the rest of its row (a rule named in the header such as "Total" or "Double") or from a well-known fact. Optional: up to 3 questions that need the table (compare, total, difference) — never one whose answer is just a blank or a printed cell.
 - shapes: shapeItems, 4–8 items drawn by code: {kind:"fraction", shape: circle|rectangle|bar, parts 2–12, shaded, ask: "name" (write the fraction) | "shade" (student shades it)}, {kind:"count", icon: ${CHART_ICONS.join('|')}, count 1–20}, {kind:"polygon", shape, ask: "sides" | "corners" | "name"} — polygon items only on a page about 2D shapes/geometry, never on a fractions or any other page; there, ask "name" only for triangle, pentagon, hexagon, octagon or circle (a square is also a rectangle and a rhombus).
-- chart: chart + questions (${qMin}–${qMax}). Picture graph (≤${CHART_LIMITS.pictograph.maxCategories} categories, values ≤${CHART_LIMITS.pictograph.maxValue}), bar graph (≤${CHART_LIMITS.bar.maxCategories} bars, values ≤${CHART_LIMITS.bar.maxValue}) or table (≤${CHART_LIMITS.table.maxCategories} rows); whole numbers; icon for picture graphs. Every question is answered by reading the chart. Never pie/line/double-bar graphs. A chart page ALWAYS has its chart object: ${CHART_SHAPE}.
+- chart: chart + questions (${qMin}–${qMax}). Picture graph (≤${CHART_LIMITS.pictograph.maxCategories} categories, values ≤${CHART_LIMITS.pictograph.maxValue}), bar graph (≤${CHART_LIMITS.bar.maxCategories} bars, values ≤${CHART_LIMITS.bar.maxValue}) or table (≤${CHART_LIMITS.table.maxCategories} rows); whole numbers; icon for picture graphs. Every question is answered by reading the chart. Chart questions print NO options: each is short-answer and its answer is the value or label itself (never an option letter, never "Which statement is true?" or "Which of the following…" — put those on a multiple_choice page). Never pie/line/double-bar graphs. A chart page ALWAYS has its chart object: ${CHART_SHAPE}.
 - activity_art: a colouring page. subject (one simple thing to colour) + instruction (one sentence, e.g. "Colour the picture.") + tasks (0–3 short lines, e.g. "Write the word moon three times."). Use it only when the page description is a colouring or drawing page. Another AI draws the picture and you never see it, so every task must work on ANY picture of the subject: "Colour the biggest thing.", "Write one word about the picture.", "Draw 3 stars around it." Never name a part or detail of the drawing, never give a part its colour ("Colour the cat's collar blue", "Colour the wings of the bee"), never "Draw a hat on the cat", and never count things in the drawing — count only things the task itself states.
 
 Use the suggested layout unless the page description clearly fits another one. Crosswords, word searches, mazes and dot-to-dot are not possible — use matching, fill_blank or labeling on the same content. No layout draws a number line, clock, ruler, map or grid: such a page becomes questions or fill_blank written in words ("A number line from 0 to 1 is split into fourths. What fraction is at the second mark?"). Word problems use questions.
@@ -409,7 +409,7 @@ Content rules:
   Bad (planets): Saturn – "Has a system of rings" (Jupiter, Uranus and Neptune have rings too). Good: Mercury – "Closest planet to the Sun"; Jupiter – "Largest planet".
 - Matching terms are clearly different concepts: no near-synonyms or stages that blur into each other ("sprout" and "seedling"), no parent/part pairs ("plant" and "leaf"), no two things that do the same job ("seed" and "pollen" both "start a new plant"). A match never reuses the key words of another pair's meaning.
   Bad (plants): sprout – "first shoot from a seed", seedling – "young plant with a few leaves" (each fits both). Good: root – "Holds the plant in the soil"; pollen – "Yellow dust bees carry from flower to flower".
-- Sorting: every word clearly belongs to exactly one category and appears only once.
+- Sorting: every word clearly belongs to exactly one category and appears only once. The page prints only the headings and the words, so the rule must be decidable from them: a category the student knows from the word itself ("Living", "Even numbers"), or a value printed IN the word ("Toy trains: 62" under "More than 50 sold"). Never sort by data from another page or a chart ("More than 50 sold" for "Toy trains" alone).
 - Use only words a ${plan.gradeLevel} student can read; avoid technical terms unless the page defines them.
 - Answers are short: a word, number or short phrase.
 
@@ -651,6 +651,22 @@ export function sortingIssues(spec = {}) {
   return issues
 }
 
+// A heading that compares a quantity ("More than 50 sold", "10 or fewer", "Under $5").
+const NUMERIC_RULE = /(?:\b(?:more|fewer|less|greater|bigger|smaller|higher|lower|larger)\s+than\b|\bat\s+(?:least|most)\b|\bor\s+(?:more|fewer|less|greater|higher|lower)\b|\b(?:under|over|above|below|between)\b|[<>≤≥])[^\n]*?\d|\d[^\n]*?(?:\bor\s+(?:more|fewer|less|greater|higher|lower)\b|\b(?:and|or)\s+(?:up|above|below|under|over)\b|\+)/i
+const NUMBER_IN_ITEM = /\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b/i
+/**
+ * Issues of a sorting spec whose rule is not printed: headings that compare a number
+ * ("More than 50 sold") while items carry no number ("Toy trains") — the data lives
+ * on another page or nowhere, so the student cannot sort. Pure.
+ */
+export function sortingRuleIssues(spec = {}) {
+  const numeric = (spec.categories ?? []).filter(c => NUMERIC_RULE.test(String(c)))
+  if (!numeric.length) return []
+  const bare = (spec.items ?? []).filter(it => !NUMBER_IN_ITEM.test(String(it.word ?? '')))
+  if (!bare.length) return []
+  return [`sorting headings compare numbers (${numeric.map(c => `"${c}"`).join(', ')}) but ${bare.slice(0, 3).map(it => `"${it.word}"`).join(', ')}${bare.length > 3 ? ' …' : ''} print no number — nothing on the page tells the student the value: give every item its own value (e.g. "Toy trains: 62") or use headings a student can decide from the item itself`]
+}
+
 const sortExample = (it) => `{"word": "${it.word}", "category": "${it.category}"}`
 /**
  * Retry hint for a sorting page whose items do not fit: the exact category list,
@@ -861,8 +877,17 @@ export function normalizeHybridPage(raw) {
   let questions
   switch (layout) {
     case 'questions':
-    case 'chart':
-      questions = qs.map(({ options, ...q }) => q)
+    case 'chart': {
+      // These layouts print no options: a letter answer becomes its option's text
+      // (validateHybridPage rejects a stem that still needs the options).
+      let lettered = 0
+      questions = qs.map(({ options, ...q }) => {
+        const i = options?.length >= 2 && /^\s*\(?[A-Da-d]\)?[.):]?\s*$/.test(q.answer) ? mcAnswerIndex({ options, answer: q.answer.replace(/[^A-Da-d]/g, '') }) : -1
+        if (i < 0) return q
+        lettered++
+        return { ...q, answer: options[i] }
+      })
+      if (lettered) repairs.push(`${lettered} option-letter answer(s) replaced by the option text (this layout prints no options)`)
       if (layout === 'chart') {
         const found = normalizeChart(raw)
         if (found) {
@@ -873,6 +898,7 @@ export function normalizeHybridPage(raw) {
         }
       }
       break
+    }
     case 'multiple_choice': {
       const out = qs.slice(0, LIMITS.mcQuestions.max).map(q => {
         const options = dedupeBy(q.options ?? [], norm).map(o => o.replace(/^\(?[A-Da-d][).:]\s+/, ''))
@@ -1031,7 +1057,7 @@ export function validateHybridPage(norm_, { packageType = 'small', plan = null, 
     issues.push(...validateLayoutSpec(layout, spec))
     if (layout === 'matching') issues.push(...matchingIssues(spec.pairs))
     if (layout === 'sorting') {
-      issues.push(...sortingIssues(spec))
+      issues.push(...sortingIssues(spec), ...sortingRuleIssues(spec))
       const hint = sortingHint(spec)
       // First, so the hint survives the 6-issue feedback cap (specs.js lists every item).
       if (hint) issues.unshift(hint)
@@ -1047,6 +1073,11 @@ export function validateHybridPage(norm_, { packageType = 'small', plan = null, 
   }
   const asked = layout === 'multiple_choice' ? spec.questions : layout === 'table_fill' ? spec.questions : questions
   for (const q of asked ?? []) if (isOpenEndedQuestion(q.question)) issues.push(`q${q.num} is open-ended (no single answer)`)
+  // Only multiple_choice prints options; elsewhere a choice stem or a letter answer
+  // would give the key a letter (or a pick) for a question with nothing to choose from.
+  if (layout !== 'multiple_choice') {
+    for (const q of asked ?? []) { const issue = noPrintedOptionsIssue(q.question, q.answer); if (issue) issues.push(`q${q.num} ${issue}`) }
+  }
   // A questions / multiple-choice page prints only its questions, so none may read a
   // story, list, row or icon that is not on the page.
   if (layout === 'questions' || layout === 'multiple_choice') {
@@ -1104,7 +1135,7 @@ export function questionsFallback(attempts, opts) {
         return { num: q.num, question: q.question, answer: valid ? q.options[mcAnswerIndex(q)] : (/^[A-D]$/.test(q.answer) ? '' : q.answer) }
       })
       : n.layout === 'table_fill' ? (n.spec.questions ?? []) : (n.layout === 'questions' ? n.questions : [])
-    const questions = (src ?? []).filter(q => q.question && q.answer && !BLANK_RE.test(q.question)).map((q, i) => ({ num: i + 1, question: q.question, answer: q.answer }))
+    const questions = (src ?? []).filter(q => q.question && q.answer && !BLANK_RE.test(q.question) && !noPrintedOptionsIssue(q.question, q.answer)).map((q, i) => ({ num: i + 1, question: q.question, answer: q.answer }))
     const cand = { layout: 'questions', spec: {}, questions, repairs: [] }
     if (questions.length && validateHybridPage(cand, opts).length === 0) return cand
   }
