@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { withRetry, isQuotaExhausted, isDailyLimitExhausted, retryDelayMs, MAX_RETRY_DELAY_MS } from '../src/llm/with-retry.js'
+import { withRetry, isQuotaExhausted, isDailyLimitExhausted, isToolUseFailed, retryDelayMs, MAX_RETRY_DELAY_MS } from '../src/llm/with-retry.js'
 
 const apiError = (status, extra = {}) => Object.assign(new Error(extra.message ?? `${status}`), { status, ...extra })
 const opts = { maxAttempts: 4, baseDelayMs: 0, label: 'test' }
@@ -115,6 +115,20 @@ describe('withRetry wait hint', () => {
     const fn = vi.fn().mockRejectedValue(apiError(400, { headers: { 'retry-after': '5' } }))
     await expect(withRetry(fn, { ...opts, sleep })).rejects.toMatchObject({ status: 400 })
     expect(sleep).not.toHaveBeenCalled()
+  })
+})
+
+describe('isToolUseFailed (Groq 400 when the model skips the forced tool)', () => {
+  it('matches the 400 by error code or by message', () => {
+    expect(isToolUseFailed(apiError(400, { code: 'tool_use_failed' }))).toBe(true)
+    expect(isToolUseFailed(apiError(400, { error: { code: 'tool_use_failed' } }))).toBe(true)
+    expect(isToolUseFailed(apiError(400, { message: '400 Tool choice is required, but model did not call a tool' }))).toBe(true)
+  })
+
+  it('does not match other 400s or other statuses', () => {
+    expect(isToolUseFailed(apiError(400, { message: '400 Invalid parameter: max_tokens', code: 'invalid_request_error' }))).toBe(false)
+    expect(isToolUseFailed(apiError(500, { code: 'tool_use_failed' }))).toBe(false)
+    expect(isToolUseFailed(undefined)).toBe(false)
   })
 })
 

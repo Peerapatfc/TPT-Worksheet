@@ -22,6 +22,19 @@ export function isDailyLimitExhausted(err) {
   return err?.status === 429 && /\b(tokens|requests) per day\b|\((TPD|RPD)\)/i.test(err.message ?? '')
 }
 
+/**
+ * True for Groq's sporadic 400 `tool_use_failed` — e.g. "Tool choice is required, but
+ * model did not call a tool" when gpt-oss writes prose instead of the forced tool call.
+ * Resending the same request usually works. Other 400s are genuine bad requests.
+ */
+export function isToolUseFailed(err) {
+  return err?.status === 400 && (
+    err.code === 'tool_use_failed' ||
+    err.error?.code === 'tool_use_failed' ||
+    /did not call a tool/i.test(err.message ?? '')
+  )
+}
+
 /** Upper bound for any wait, so a pathological header cannot hang CI. */
 export const MAX_RETRY_DELAY_MS = 60_000
 const JITTER_MS = 500

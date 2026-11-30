@@ -8,7 +8,8 @@ import { isDailyLimitExhausted, retryDelayMs } from './with-retry.js'
  * fails with the DAILY (TPD/RPD) 429, the same request is replayed on Gemini's
  * OpenAI-compatible endpoint (MODELS.groqFallbackGemini), and every later call from
  * the same client goes straight to Gemini. Per-minute 429s, 400s and every other
- * error are left to the caller (withRetry) as before. Requests that use a Groq
+ * error are left to the caller (withRetry) as before; a caller may replay one request
+ * explicitly with chat.completions.createOnGemini. Requests that use a Groq
  * built-in tool (e.g. market-check's `browser_search`) are never replayed.
  */
 
@@ -120,5 +121,8 @@ export function withGeminiFallback({
   wrapped.chat = Object.create(groqClient.chat ?? null)
   wrapped.chat.completions = Object.create(groqClient.chat?.completions ?? null)
   wrapped.chat.completions.create = create
+  // One-off replay of a single request on Gemini (e.g. brainstorm after repeated
+  // 400 tool_use_failed); does not switch later calls away from Groq.
+  wrapped.chat.completions.createOnGemini = callGemini
   return wrapped
 }
