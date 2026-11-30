@@ -500,6 +500,31 @@ export function inferLayout(raw, page = null) {
   return hint
 }
 
+const POSITIONAL_OPTION = /\b(?:all|none|both) of (?:the )?(?:above|these|them)\b|\b[A-D] and [A-D]\b/i
+/**
+ * When 3+ multiple-choice questions all answer the same letter (a pattern students
+ * spot), move question k's correct option to position k mod n, in place. Skipped
+ * when an option refers to other options ("All of the above"). Returns true if
+ * anything moved. Pure apart from mutating `qs`.
+ */
+export function spreadAnswerLetters(qs) {
+  const idx = qs.map(q => LETTERS.indexOf(q.answer))
+  if (qs.length < 3 || qs.some((q, k) => idx[k] < 0 || idx[k] >= (q.options?.length ?? 0)) || new Set(idx).size > 1) return false
+  if (qs.some(q => q.options.some(o => POSITIONAL_OPTION.test(o)))) return false
+  let moved = false
+  qs.forEach((q, k) => {
+    const from = idx[k]
+    const to = k % q.options.length
+    if (to === from) return
+    const opts = [...q.options];
+    [opts[from], opts[to]] = [opts[to], opts[from]]
+    q.options = opts
+    q.answer = LETTERS[to]
+    moved = true
+  })
+  return moved
+}
+
 /** A printable title from the plan page ("plant-life-cycle" → "Plant Life Cycle"). Pure. */
 export function titleFromPage(page) {
   const words = String(page?.filename ?? '').replace(/\.(png|pdf)$/i, '').replace(/^\d+[-_\s]*/, '').split(/[-_\s]+/).filter(Boolean)
@@ -925,6 +950,7 @@ export function normalizeHybridPage(raw) {
         if (i >= 0) answer = LETTERS[i]
         return { num: q.num, question: q.question, options, answer }
       })
+      if (spreadAnswerLetters(out)) repairs.push('every answer had the same letter — correct options moved to spread A–D')
       spec = { questions: out }
       questions = out
       break

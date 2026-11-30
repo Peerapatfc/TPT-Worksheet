@@ -97,7 +97,7 @@ function layoutAnswers(sections, scale, width) {
 export function answerKeySvg(plan, page) {
   const color = safeColor(plan.themeColor)
   const nums = page.sourcePageNums ?? (page.sourcePageNum ? [page.sourcePageNum] : [])
-  const label = nums.length ? `Answer Key (Pages ${nums.join(' & ')})` : 'Answer Key'
+  const label = nums.length ? `Answer Key (Page${nums.length > 1 ? 's' : ''} ${nums.join(' & ')})` : 'Answer Key'
   const sections = answerSections(plan, page)
 
   const left = 80
