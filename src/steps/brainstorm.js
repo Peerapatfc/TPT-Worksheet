@@ -1,6 +1,7 @@
 import { resolveBrainstormProvider } from '../lib/brainstorm-provider.js'
-import { withRetry } from '../llm/with-retry.js'
+import { withRetry, isToolUseFailed } from '../llm/with-retry.js'
 import { recordUsage } from '../lib/cost-tracker.js'
+import { addReviewNote } from '../lib/review-notes.js'
 import { PAGE_RANGES } from '../config/constants.js'
 import { TPT_SUBJECT_AREAS, TPT_TAGS } from '../config/tpt-taxonomy.js'
 import { worksheetPlanTool } from './schema/worksheet-plan.js'
@@ -254,13 +255,13 @@ Call the generate_worksheet_plan function with the complete plan.`
   console.log(`brainstorm: provider=${llm.provider} model=${llm.model}`)
 
   for (let attempt = 1; attempt <= MAX_RETRIES + 1; attempt++) {
-    const result = await withRetry(() => client.chat.completions.create({
+    const result = await createPlanCompletion(client, {
       model: llm.model,
       max_tokens: llm.maxTokens,
       tools: [worksheetPlanTool],
       tool_choice: { type: 'function', function: { name: 'generate_worksheet_plan' } },
       messages,
-    }), { label: llm.label })
+    }, llm.label)
     recordUsage('brainstorm', result.servedBy ?? llm.model, result.usage)
 
     const assistantMsg = result.choices[0].message
@@ -354,4 +355,32 @@ export function validate(plan, maxPages, packageType) {
   const banned = plan.pages.filter(p => BANNED_ACTIVITY.test(`${p.filename ?? ''} ${p.imagePrompt ?? ''}`))
   if (banned.length > 0)
     throw new Error(`pages ${banned.map(p => p.pageNum).join(', ')} plan a crossword/word search/maze/dot-to-dot/pie chart/line graph/double bar graph/misdrawn graph, which the image generator cannot draw correctly — replace them with matching, fill-in-the-blank, labeling, sorting, or single-series bar/picture graphs and tables`)
+}
+
+/** Extra sends of the same request after Groq's sporadic 400 tool_use_failed. */
+export const TOOL_USE_FAILED_RETRIES = 2
+
+/**
+ * One brainstorm completion. A 400 tool_use_failed (the model wrote prose instead of
+ * the forced tool call) is resent unchanged up to TOOL_USE_FAILED_RETRIES times, then
+ * replayed on the Gemini fallback when the client has one (GROQ_FALLBACK=gemini);
+ * otherwise the 400 is thrown. Every other error behaves as withRetry decides.
+ */
+async function createPlanCompletion(client, request, label) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await withRetry(() => client.chat.completions.create(request), { label })
+    } catch (err) {
+      if (!isToolUseFailed(err)) throw err
+      if (attempt <= TOOL_USE_FAILED_RETRIES) {
+        console.warn(`${label} 400 tool_use_failed (attempt ${attempt}/${TOOL_USE_FAILED_RETRIES + 1}) — resending`)
+        continue
+      }
+      const onGemini = client.chat?.completions?.createOnGemini
+      if (typeof onGemini !== 'function') throw err
+      console.warn(`${label} 400 tool_use_failed ${attempt}× — replaying on the Gemini fallback`)
+      addReviewNote('fallback', `Brainstorm ran on Gemini: Groq returned 400 tool_use_failed ${attempt}×`)
+      return onGemini(request)
+    }
+  }
 }

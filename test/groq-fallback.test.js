@@ -52,6 +52,17 @@ describe('withGeminiFallback', () => {
     }
   })
 
+  it('createOnGemini sends one request straight to Gemini without touching Groq', async () => {
+    const { client, groqCreate, geminiCreate } = setup(async () => ok('groq'))
+    const res = await client.chat.completions.createOnGemini(body({ reasoning_effort: 'low' }))
+    expect(res.tag).toBe('gemini')
+    expect(res.servedBy).toBe(MODELS.groqFallbackGemini)
+    expect(geminiCreate.mock.calls[0][0]).not.toHaveProperty('reasoning_effort')
+    expect(groqCreate).not.toHaveBeenCalled()
+    // A one-off replay does not switch later calls to Gemini.
+    expect((await client.chat.completions.create(body())).tag).toBe('groq')
+  })
+
   it('replays the request on Gemini after a daily 429 and warns once', async () => {
     const { client, geminiCreate, warn } = setup(async () => { throw DAILY() })
     const res = await client.chat.completions.create(body({ reasoning_effort: 'low' }))
