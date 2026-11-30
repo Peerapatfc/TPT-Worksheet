@@ -104,7 +104,13 @@ export const LISTING_FEATURES = [
   ['coloring', /\bcolou?ring\b/i],
   ['cut and paste', /\bcut[\s-]*(?:and|&|n)[\s-]*paste\b/i],
   ['task cards', /\btask[\s-]cards?\b/i],
+  ['labeling', /\blabel(?:l)?ing\b/i],
+  ['graph creation', /\btable[\s-]to[\s-]graph\b|\bgraph[\s-]?(?:creation|making|building)\b|\b(?:create|make|draw|build)(?:s|ing)?\s+(?:a|an|their\s+own|your\s+own)?\s*(?:bar\s+|picture\s+)?graphs?\b/i],
 ]
+
+// gpt-oss writes "no‑prep", "answer‑key" with U+2010/2011/2012 hyphens; every count
+// and feature pattern here expects an ASCII hyphen, so listing text is normalised first.
+const plainHyphens = (t) => (typeof t === 'string' ? t.replace(/[\u2010\u2011\u2012]/g, '-') : t)
 
 /** Text that shows what a content page actually has: filename, title, layout and content. */
 function pageEvidence(plan) {
@@ -155,6 +161,8 @@ export function sanitizeListingClaims(plan) {
   const listing = plan?.tptListing
   if (!listing || !Array.isArray(plan.pages) || !plan.pages.length) return []
   const removed = []
+  listing.description = plainHyphens(listing.description)
+  if (Array.isArray(listing.keywords)) listing.keywords = listing.keywords.map(plainHyphens)
   const backedKeys = new Set((plan.educationStandards?.codes ?? []).map(codeKey))
   const isBacked = (code) => backedKeys.has(codeKey(code))
   const evidence = pageEvidence(plan)
@@ -210,9 +218,23 @@ export function syncListingCounts(plan) {
   if (!listing?.description || !Array.isArray(plan.pages)) return plan
   const total = plan.pages.length
   const content = plan.pages.filter(p => p.type === 'worksheet' || p.type === 'activity').length
-  listing.description = listing.description
-    .replace(/\b\d+([-\s])(pages?)\b/gi, (_, sep, word) => `${total}${sep}${word}`)
-    .replace(/\b\d+(\s+(?:no[-\s]prep\s+)?(?:worksheets?|activit(?:y|ies)|worksheet\s*(?:\/|and|&)\s*activity\s+pages?))/gi, (_, rest) => `${content}${rest}`)
+  const keys = plan.pages.filter(p => p.type === 'answer_key').length
+  // "N <up to 3 words> pages|worksheets|answer keys": the words decide which count N is.
+  // Neutral adjectives ("19 printable pages") → total; worksheet/activity → content;
+  // answer key → keys; anything else (e.g. "3 preview pages") is left alone.
+  const NEUTRAL = /^(?:printable|print-and-go|no-prep|ready-to-(?:print|use)|total|full-colou?r|colou?rful|engaging|fun|high-quality|easy-to-use|black-and-white|differentiated|pdf)$/i
+  listing.description = plainHyphens(listing.description).replace(
+    /\b(\d+)((?:[-\s]+[A-Za-z][\w-]*){0,3}?)([-\s]+)(pages?|worksheets?|activit(?:y|ies)|answer[-\s]keys?)\b/gi,
+    (m, n, mid, sep, noun) => {
+      const words = mid.split(/[\s]+/).filter(Boolean).map(w => w.replace(/^-+/, ''))
+      const text = `${words.join(' ')} ${noun}`.toLowerCase()
+      let count = null
+      if (/answer[-\s]keys?/.test(text)) count = keys
+      else if (/\b(?:worksheets?|activit(?:y|ies))\b/.test(text)) count = content
+      else if (words.every(w => NEUTRAL.test(w))) count = /^pages?$/i.test(noun) ? total : null
+      return count === null ? m : `${count}${mid}${sep}${noun}`
+    },
+  )
   return plan
 }
 
