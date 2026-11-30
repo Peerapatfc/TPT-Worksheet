@@ -74,6 +74,46 @@ export function buildIllustrationPrompt(plan) {
 /** Cover subtitle drawn under the title. Pure. */
 export const coverSubtitle = (plan) => plan.subject ? `${plan.subject} Worksheets & Activities` : 'Printable Worksheets & Activities'
 
+const FRAME_SCAN = 0.25 // a frame is at most this share of the image from each edge
+const FRAME_PAD = 4
+/**
+ * The inside of a frame FLUX drew around the picture, as an extract box, or null
+ * when the picture is not framed. From an edge, a side is framed when — after an
+ * optional near-white margin — a band of mostly non-white rows/columns (the frame)
+ * is followed by a mostly near-white one (the canvas), all within FRAME_SCAN of
+ * the edge. Framed = at least 3 sides (FLUX's frame may run off one edge); a
+ * full-bleed scene or a plain white-background picture → null.
+ * `data` is raw RGB(A) with `channels` per pixel. Pure — exported for unit testing.
+ */
+export function frameInset(data, W, H, channels = 3) {
+  const light = (x, y) => { const i = (y * W + x) * channels; return Math.min(data[i], data[i + 1], data[i + 2]) > 215 }
+  const rowLight = (y) => { let n = 0; const x0 = Math.floor(W / 4), x1 = Math.ceil(W * 3 / 4); for (let x = x0; x < x1; x++) if (light(x, y)) n++; return n / (x1 - x0) }
+  const colLight = (x) => { let n = 0; const y0 = Math.floor(H / 4), y1 = Math.ceil(H * 3 / 4); for (let y = y0; y < y1; y++) if (light(x, y)) n++; return n / (y1 - y0) }
+  const minBand = Math.max(3, Math.round(Math.min(W, H) * 0.01))
+  // Position of the canvas's first row/column on this side, or -1 (no frame).
+  const scan = (from, step, limit, fn) => {
+    let band = 0
+    for (let k = 0, p = from; k < limit; k++, p += step) {
+      const v = fn(p)
+      if (v < 0.4) band++
+      else if (v > 0.6 && band >= minBand) return p
+      else if (v > 0.6) band = 0
+    }
+    return -1
+  }
+  const top = scan(0, 1, Math.floor(H * FRAME_SCAN), rowLight)
+  const bottom = scan(H - 1, -1, Math.floor(H * FRAME_SCAN), rowLight)
+  const left = scan(0, 1, Math.floor(W * FRAME_SCAN), colLight)
+  const right = scan(W - 1, -1, Math.floor(W * FRAME_SCAN), colLight)
+  if ([top, bottom, left, right].filter(p => p === -1).length > 1) return null
+  const t = top === -1 ? 0 : top + FRAME_PAD
+  const l = left === -1 ? 0 : left + FRAME_PAD
+  const b = bottom === -1 ? H - 1 : bottom - FRAME_PAD
+  const r = right === -1 ? W - 1 : right - FRAME_PAD
+  const box = { left: l, top: t, width: r - l + 1, height: b - t + 1 }
+  return box.width > W / 3 && box.height > H / 3 ? box : null
+}
+
 /**
  * Prepare a raw FLUX image for compositing: crop the bottom 7% (FLUX hallucinates
  * watermark text there), turn near-white into transparency (soft ramp), fade the
@@ -82,9 +122,14 @@ export const coverSubtitle = (plan) => plan.subject ? `${plan.subject} Worksheet
  */
 export async function prepareIllustration(raw) {
   const meta = await sharp(raw).metadata()
-  const height = Math.floor(meta.height * 0.93)
+  // FLUX sometimes draws a picture frame (wooden border) with a fake signature just
+  // inside it — above the bottom-7% crop. Crop to the frame's inside first.
+  const full = await sharp(raw).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  const box = frameInset(full.data, full.info.width, full.info.height, full.info.channels)
+    ?? { left: 0, top: 0, width: meta.width, height: meta.height }
+  const height = Math.floor(box.height * 0.93)
   const { data, info } = await sharp(raw)
-    .extract({ left: 0, top: 0, width: meta.width, height })
+    .extract({ left: box.left, top: box.top, width: box.width, height })
     .ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   const W = info.width
   const H = info.height

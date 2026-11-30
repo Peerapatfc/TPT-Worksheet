@@ -7,7 +7,7 @@
 // rulers, cards, number lines…) are dropped from the subject.
 
 /** The no-text directive put before and after every FLUX subject. */
-export const NO_TEXT = 'no text, no letters, no numbers, no equations, no writing, no chalkboard writing, no signs, no labels, no symbols'
+export const NO_TEXT = 'no text, no letters, no numbers, no equations, no writing, no chalkboard writing, no signs, no labels, no symbols, no equals signs, no signature, no watermark'
 
 // Objects that FLUX draws with writing, digits or symbols on them.
 const WRITING_OBJECTS = [
