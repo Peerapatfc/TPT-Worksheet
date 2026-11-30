@@ -1,7 +1,7 @@
 import { resolveBrainstormProvider } from '../lib/brainstorm-provider.js'
 import { withRetry, isToolUseFailed } from '../llm/with-retry.js'
 import { recordUsage } from '../lib/cost-tracker.js'
-import { addReviewNote } from '../lib/review-notes.js'
+import { noteModelFallback } from '../lib/review-notes.js'
 import { PAGE_RANGES } from '../config/constants.js'
 import { TPT_SUBJECT_AREAS, TPT_TAGS } from '../config/tpt-taxonomy.js'
 import { worksheetPlanTool } from './schema/worksheet-plan.js'
@@ -374,6 +374,7 @@ Call the generate_worksheet_plan function with the complete plan.`
       messages,
     }, llm.label)
     recordUsage('brainstorm', result.servedBy ?? llm.model, result.usage)
+    noteModelFallback('brainstorm', result.servedBy, llm.model)
 
     const assistantMsg = result.choices[0].message
     const toolCall = assistantMsg.tool_calls?.[0]
@@ -490,8 +491,12 @@ async function createPlanCompletion(client, request, label) {
       const onGemini = client.chat?.completions?.createOnGemini
       if (typeof onGemini !== 'function') throw err
       console.warn(`${label} 400 tool_use_failed ${attempt}× — replaying on the Gemini fallback`)
-      addReviewNote('fallback', `Brainstorm ran on Gemini: Groq returned 400 tool_use_failed ${attempt}×`)
-      return onGemini(request)
+      const result = await onGemini(request)
+      // Same one-note-per-step dedupe as the caller's noteModelFallback, so a Gemini
+      // replay yields this (more specific) note only.
+      noteModelFallback('brainstorm', result?.servedBy ?? 'Gemini', request.model,
+        `Brainstorm ran on Gemini: Groq returned 400 tool_use_failed ${attempt}×`)
+      return result
     }
   }
 }

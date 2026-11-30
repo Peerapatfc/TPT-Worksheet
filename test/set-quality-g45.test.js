@@ -13,6 +13,9 @@ import { assertLayout } from './helpers/layout.js'
 import { sanitizeListingClaims } from '../src/steps/brainstorm.js'
 import { buildReviewMessage } from '../src/lib/review-notes.js'
 import { readFileSync } from 'node:fs'
+import { callTool } from '../src/llm/tool-call.js'
+import { reviewNotes, resetReviewNotes } from '../src/lib/review-notes.js'
+import { generateHybridPages } from '../src/steps/hybrid-content.js'
 
 describe('multiple choice: distractor equal to the answer', () => {
   const mc = (question, options, answer) => ({ questions: [{ num: 1, question, options, answer }] })
@@ -266,5 +269,47 @@ describe('listing removals reach the review summary', () => {
     expect(gen).toBeGreaterThan(0)
     expect(san).toBeGreaterThan(gen)
     expect(src.indexOf('await uploadDrive(')).toBeGreaterThan(san)
+  })
+})
+
+describe('review notes for fallbacks', () => {
+  beforeEach(() => resetReviewNotes())
+  const toolResult = (servedBy) => {
+    const r = { choices: [{ message: { tool_calls: [{ function: { name: 't', arguments: '{"ok":true}' } }] } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }
+    if (servedBy) Object.defineProperty(r, 'servedBy', { value: servedBy, enumerable: false })
+    return r
+  }
+  const client = (servedBy) => ({ chat: { completions: { create: async () => toolResult(servedBy) } } })
+  const tool = { type: 'function', function: { name: 't', parameters: { type: 'object' } } }
+  const call = (c, step) => callTool(c, { model: 'openai/gpt-oss-120b', messages: [], tool, step, label: 'Groq' })
+
+  it('notes a Groq call answered by Gemini once per step', async () => {
+    await call(client('gemini-3.5-flash-lite'), 'content')
+    await call(client('gemini-3.5-flash-lite'), 'content')
+    await call(client('gemini-3.5-flash-lite'), 'content_recheck')
+    await call(client(null), 'validate_page')
+    const notes = reviewNotes().filter(n => n.kind === 'fallback')
+    expect(notes).toHaveLength(2)
+    expect(notes[0].message).toMatch(/content: Groq daily limit.*gemini-3\.5-flash-lite/)
+    expect(notes[1].message).toMatch(/^content_recheck:/)
+  })
+
+  it('a plain Groq answer adds no note', async () => {
+    await call(client(null), 'content')
+    expect(reviewNotes()).toEqual([])
+  })
+
+  it('notes a hybrid page whose layout was inferred, not given', async () => {
+    const plan = { setTitle: 'Fraction Equivalence Worksheets', gradeLevel: 'Grade 4', subject: 'Math', packageType: 'small', themeColor: '#1B4F8A', pageCount: 6 }
+    const pages = [2, 3].map(n => ({ pageNum: n, type: 'worksheet', filename: `fraction-quiz-${n}`, imagePrompt: 'Fraction quiz' }))
+    const qs = (n) => [1, 2, 3, 4, 5].map(k => ({ question: `What is ${k} + ${n}?`, options: [String(k + n), String(k + n + 1), String(k + n + 2)], answer: 'A' }))
+    const fetchChunk = async (_p, group) => group.map(g => (g.pageNum === 2
+      ? { pageNum: 2, title: 'Fraction Quiz', questions: qs(2) } // no layout → inferred multiple_choice
+      : { pageNum: 3, title: 'Fraction Quiz Two', layout: 'multiple_choice', questions: qs(30) }))
+    const { pages: out, failed } = await generateHybridPages(plan, pages, { fetchChunk })
+    expect(failed).toEqual([])
+    expect(out.size).toBe(2)
+    const notes = reviewNotes().filter(n => n.kind === 'layout_inferred')
+    expect(notes.map(n => n.message)).toEqual([expect.stringMatching(/^p2: .*inferred multiple_choice/)])
   })
 })

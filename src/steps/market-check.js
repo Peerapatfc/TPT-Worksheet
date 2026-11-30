@@ -1,6 +1,7 @@
 import { groq } from '../llm/clients.js'
 import { withRetry } from '../llm/with-retry.js'
 import { recordUsage } from '../lib/cost-tracker.js'
+import { noteModelFallback } from '../lib/review-notes.js'
 import { MODELS } from '../config/constants.js'
 
 /**
@@ -170,7 +171,8 @@ export async function marketCheck(ctx, { client, mode = 'search' } = {}) {
       () => api.chat.completions.create(buildMarketCheckRequest(ctx, mode)),
       { label: `Market check (${mode})` },
     )
-    recordUsage('market_check', MODELS.marketCheck, response.usage)
+    recordUsage('market_check', response.servedBy ?? MODELS.marketCheck, response.usage)
+    noteModelFallback('market_check', response.servedBy, MODELS.marketCheck)
     tokens.input = response.usage?.prompt_tokens ?? 0
     tokens.output = response.usage?.completion_tokens ?? 0
     console.log(`market_check mode=${mode} tokens=${tokens.input}+${tokens.output}`)

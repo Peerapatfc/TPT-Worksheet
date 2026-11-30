@@ -1,5 +1,6 @@
 import { withRetry } from './with-retry.js'
 import { recordUsage } from '../lib/cost-tracker.js'
+import { noteModelFallback } from '../lib/review-notes.js'
 
 /**
  * Force a single structured tool call and parse its JSON arguments.
@@ -31,6 +32,7 @@ export async function callTool(client, { model, messages, tool, maxTokens, label
     { label },
   )
   recordUsage(step, result.servedBy ?? model, result.usage)
+  noteModelFallback(step, result.servedBy, model)
 
   const message = result.choices[0].message
   const toolCall = message.tool_calls?.[0]

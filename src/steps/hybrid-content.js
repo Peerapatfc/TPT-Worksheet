@@ -1439,6 +1439,11 @@ export function matchRawPages(group, raws = []) {
  * { pages: Map(pageNum → content), failed: page[], log } — `failed` pages need the
  * legacy fallback. `fetchChunk` is injectable for tests and the live eval.
  */
+/** Review note for a shipped page whose layout Groq did not name (matchRawPages inferred it). */
+function noteInferredLayout(page, raw, n) {
+  if (raw?.layoutInferred) addReviewNote('layout_inferred', `p${page.pageNum}: no layout in the model's answer — inferred ${n.layout} from its fields`)
+}
+
 export async function generateHybridPages(plan, contentPages, { fetchChunk = fetchHybridChunk, solveMatching, fetchReplacements, stats = null } = {}) {
   // Replacement pairs are a live Groq call: on by default only with the live content
   // fetcher, so tests that mock fetchChunk never reach the network.
@@ -1554,6 +1559,7 @@ export async function generateHybridPages(plan, contentPages, { fetchChunk = fet
       stats?.pages.push({ pageNum: page.pageNum, attempt, layout: n.layout, issues, repairs: n.repairs, raw })
       if (issues.length === 0) {
         accept(page.pageNum, n)
+        noteInferredLayout(page, raw, n)
         done.set(page.pageNum, { content: hybridPageContent(raw, n), repairs: n.repairs })
       } else {
         console.warn(`hybrid content p${page.pageNum} (${n.layout}, attempt ${attempt}/${HYBRID_MAX_ATTEMPTS}): ${issues.join('; ')}`)
@@ -1574,6 +1580,7 @@ export async function generateHybridPages(plan, contentPages, { fetchChunk = fet
       const n = { ...amb.n, spec: kept }
       if (validateHybridPage(n, opts({ ...page, title: s(amb.raw.title) })).length === 0) {
         accept(page.pageNum, n)
+        noteInferredLayout(page, amb.raw, n)
         done.set(page.pageNum, { content: hybridPageContent(amb.raw, n), repairs: [...n.repairs, `dropped ${amb.offending.length} ambiguous matching pair(s)`] })
         addReviewNote('fallback', `p${page.pageNum}: matching stayed ambiguous after ${HYBRID_MAX_ATTEMPTS} attempts — dropped ${amb.offending.map(i => `"${amb.n.spec.pairs[i].term}"`).join(', ')}; ${kept.pairs.length} pairs remain`)
         continue
@@ -1585,6 +1592,7 @@ export async function generateHybridPages(plan, contentPages, { fetchChunk = fet
     const art = [...tried].reverse().map(t => ({ t, n: repairActivityArt(t) })).find(({ t, n }) => n && validateHybridPage(n, opts({ ...page, title: s(t.raw?.title) })).length === 0)
     if (art) {
       accept(page.pageNum, art.n)
+      noteInferredLayout(page, art.t.raw, art.n)
       done.set(page.pageNum, { content: hybridPageContent(art.t.raw, art.n), repairs: art.n.repairs })
       addReviewNote('fallback', `p${page.pageNum}: activity_art tasks kept naming details of the picture after ${HYBRID_MAX_ATTEMPTS} attempts — ${art.n.repairs.at(-1).replace(/^activity_art: /, '')}`)
       continue
