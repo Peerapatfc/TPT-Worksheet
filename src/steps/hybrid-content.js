@@ -532,6 +532,8 @@ const READS_MISSING = [
   /\b(?:sentence|section|row|item|card|example|box|step|column) (?:\d+|[A-H])\b/,
   /\b(?:first|second|third|fourth|fifth|last) (?:picture|image|word|row|column|box)\b/i,
 ]
+const READS_ROWS = /\b(?:row|column|group|graph|chart|data)\b/i
+const ROWS_TO_CHART_HINT = 'these questions count rows/groups of objects that a questions page never draws — return this page as layout "chart" instead: a pictograph whose categories are the rows (e.g. "chart": {"type": "pictograph", "icon": "circle", "categories": [{"label": "Row 1", "value": 7}, {"label": "Row 2", "value": 9}]}) with the same questions, each naming its row ("How many are in Row 1?")'
 /** True if a question reads something a questions page does not print. Pure — exported for unit testing. */
 export const readsOtherPageContent = (q) => READS_MISSING.some(re => re.test(String(q ?? '')))
 
@@ -1097,7 +1099,11 @@ export function validateHybridPage(norm_, { packageType = 'small', plan = null, 
   // A questions / multiple-choice page prints only its questions, so none may read a
   // story, list, row or icon that is not on the page.
   if (layout === 'questions' || layout === 'multiple_choice') {
-    for (const q of asked ?? []) if (readsOtherPageContent(q.question)) issues.push(`q${q.num} refers to something not printed on the page (a story, list, row or icon): "${q.question.slice(0, 80)}"`)
+    const missing = (asked ?? []).filter(q => readsOtherPageContent(q.question))
+    for (const q of missing) issues.push(`q${q.num} refers to something not printed on the page (a story, list, row or icon): "${q.question.slice(0, 80)}"`)
+    // Rows / groups of objects to count only exist on a chart page: say so first, or
+    // the model keeps re-sending the same row questions (11-29 p2, 3 attempts → legacy).
+    if (missing.some(q => READS_ROWS.test(q.question))) issues.unshift(ROWS_TO_CHART_HINT)
   }
   issues.push(...pictureOptionIssues(layout, spec))
   // A concept the set's grade is not taught yet (11-29: even/odd in a K set).
