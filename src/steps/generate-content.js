@@ -233,6 +233,11 @@ export function validateSchema(contentData, contentPages, packageType = 'small')
     }
     if (content.chart) {
       for (const issue of validateChart(content.chart)) issues.push(`page ${page.pageNum} ${issue}`)
+      // A chart page is drawn by code with no options under its questions.
+      for (const q of content.questions) {
+        const issue = noPrintedOptionsIssue(q.question, q.answer)
+        if (issue) issues.push(`page ${page.pageNum} q${q.num} ${issue}`)
+      }
     }
   }
 
@@ -252,6 +257,24 @@ const OPEN_ENDED_QUESTION = new RegExp([
 /** True if a question depends on the student's own work or experience. Pure — exported for unit testing. */
 export function isOpenEndedQuestion(question) {
   return OPEN_ENDED_QUESTION.test(question ?? '')
+}
+
+// A question that only works with printed options ("Which statement is true?"), or
+// an option letter as the answer. Chart, questions and table pages print no options,
+// so the answer key would name a letter for a question with nothing to choose from.
+const CHOICE_STEM = /\bwhich (?:of the following|of these|statements?|sentences?|options?|choices?|answers?) (?:is|are|shows?|matches|describes?|tells?)\b|\b(?:choose|circle|select|pick|mark) the (?:correct|best|right|true|false) (?:answer|option|choice|statement|sentence)\b|\b(?:true|false) statement\b|\boption [A-D]\b/i
+const LETTER_ANSWER = /^\s*\(?[A-Da-d]\)?[.)]?\s*$/
+
+/**
+ * Issue text if a question on a page that prints NO options needs them: a stem that
+ * picks among unprinted choices, or a bare option letter as the answer (allowed only
+ * when the question asks about a letter). null = fine. Pure — exported for testing.
+ */
+export function noPrintedOptionsIssue(question, answer) {
+  const q = String(question ?? '')
+  if (CHOICE_STEM.test(q)) return `picks among options that are not printed ("${q.slice(0, 60)}") — this layout prints no options: ask a short-answer question whose answer is a value or word read from the page`
+  if (LETTER_ANSWER.test(String(answer ?? '')) && !/\bletters?\b/i.test(q)) return `answer "${String(answer).trim()}" is an option letter but this layout prints no options — the answer must be the value or word itself`
+  return null
 }
 
 /** True for a validateSchema issue about a blank answer. Pure — exported for unit testing. */
