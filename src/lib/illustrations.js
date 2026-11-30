@@ -9,7 +9,7 @@ import { prepareIllustration, stripPrintedText, MAX_PROMPT_CHARS } from './hybri
 import { NO_TEXT, textFreeSubject, topicObjects } from './flux-subject.js'
 
 export { NO_TEXT }
-export const PAGE_ILLUSTRATION_STYLE = "cute flat-colour children's book illustration, bright colours, clean outlines, white background, vignette composition"
+export const PAGE_ILLUSTRATION_STYLE = "cute flat-colour children's book illustration, bright colours, clean outlines, borderless, objects floating on a plain white background"
 const DEFAULT_SUBJECT = 'cheerful school supplies: pencils, crayons and an apple'
 const MAX_SUBJECT_WORDS = 14
 
@@ -54,7 +54,7 @@ export function pageIllustrationSubject(plan, page) {
 
 /** Full FLUX prompt for a page spot illustration (style + subject + no-text guard). Pure. */
 export function buildPageIllustrationPrompt(subject) {
-  const head = `${PAGE_ILLUSTRATION_STYLE}, single isolated subject centred on plain white, no frame, no border, ${NO_TEXT}. `
+  const head = `${PAGE_ILLUSTRATION_STYLE}, single isolated subject centred on plain white, no picture frame, no frame, no border, ${NO_TEXT}. `
   const tail = `. ${NO_TEXT}`
   const s = (textFreeSubject(subject) || DEFAULT_SUBJECT).replace(/[.\s]+$/, '').slice(0, MAX_PROMPT_CHARS - head.length - tail.length)
   return `${head}${s}${tail}`
@@ -64,11 +64,14 @@ export const COLORING_STYLE = "black and white colouring page for children, thic
 
 /** FLUX prompt for a full-page colouring (line-art) illustration (activity_art). Pure. */
 export function buildColoringPrompt(subject) {
-  const head = `${COLORING_STYLE}, single subject filling the frame, no frame, no border, ${NO_TEXT}. `
+  const head = `${COLORING_STYLE}, single subject filling the image, no picture frame, no frame, no border, ${NO_TEXT}. `
   const tail = `. ${NO_TEXT}`
   const s = (textFreeSubject(subject) || 'a friendly cartoon animal').replace(/[.\s]+$/, '').slice(0, MAX_PROMPT_CHARS - head.length - tail.length)
   return `${head}${s}${tail}`
 }
+
+/** Generic text-free prompt in the same style, for a prompt FLUX keeps flagging as NSFW. Pure. */
+export const safeFallbackPrompt = (prompt) => (String(prompt).startsWith(COLORING_STYLE) ? buildColoringPrompt('a friendly cartoon animal') : buildPageIllustrationPrompt(DEFAULT_SUBJECT))
 
 const promptKey = (p) => String(p).toLowerCase().replace(/\s+/g, ' ').trim()
 
@@ -82,7 +85,7 @@ const promptKey = (p) => String(p).toLowerCase().replace(/\s+/g, ' ').trim()
  * @returns {{ get(prompt: string): Promise<{ href: string, width: number, height: number }>, calls: () => number }}
  */
 export function createIllustrationProvider({
-  generate = (prompt) => generateIllustration(prompt, { bucket: 'page_illustration' }),
+  generate = (prompt) => generateIllustration(prompt, { bucket: 'page_illustration', fallbackPrompt: safeFallbackPrompt(prompt) }),
   prepare = prepareIllustration,
   concurrency = 2,
 } = {}) {

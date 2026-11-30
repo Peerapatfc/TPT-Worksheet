@@ -483,11 +483,15 @@ export function compactQuestionsPageSvg(plan, pg) {
 export function fillBlankPageSvg(plan, pg, { art = null, wordBank = [] } = {}) {
   const qs = pg.content.questions
   const bank = wordBank.map(w => cleanText(w).trim()).filter(Boolean)
+  // A bank of numbers (11-29 number bonds page) is a "Number Bank", not a word bank.
+  const numeric = bank.length > 0 && bank.every(w => /^[\d\s.,/$¢%+-]+$/.test(w))
   return page(plan, pg, {
     art,
-    instructionText: bank.length ? 'Use the words in the word bank to complete each sentence.' : 'Complete each sentence. Write the missing word on the line.',
+    instructionText: bank.length
+      ? (numeric ? 'Use the numbers in the number bank to complete each sentence.' : 'Use the words in the word bank to complete each sentence.')
+      : 'Complete each sentence. Write the missing word on the line.',
     blocksFor: (s, pal) => [
-      ...(bank.length ? [{ ...wordBankBlock(bank, s, pal), floatable: false, span: true }] : []),
+      ...(bank.length ? [{ ...wordBankBlock(bank, s, pal, { label: numeric ? 'Number Bank' : 'Word Bank' }), floatable: false, span: true }] : []),
       ...qs.map((q, i) => sentenceRow(q, s, pal, i, bank)),
     ],
     twoColumn: true,

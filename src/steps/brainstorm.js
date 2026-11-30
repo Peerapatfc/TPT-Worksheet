@@ -6,6 +6,7 @@ import { PAGE_RANGES } from '../config/constants.js'
 import { TPT_SUBJECT_AREAS, TPT_TAGS } from '../config/tpt-taxonomy.js'
 import { worksheetPlanTool } from './schema/worksheet-plan.js'
 import { isHybridOnly } from '../config/renderer.js'
+import { aboveGradeConcepts } from '../lib/grade-guard.js'
 
 /**
  * Largest even worksheet count N that keeps total pages (1 + N + ceil(N/2))
@@ -334,7 +335,7 @@ Never plan crossword puzzles, word searches, mazes, or dot-to-dot pages — the 
 
 For graphing sets, plan only single-series picture graphs, bar graphs and data tables (code draws these exactly). Never plan pie charts, line graphs, double/grouped bar graphs, or "find the mistake in this graph" / misdrawn-graph pages — the image generator cannot draw their values correctly.
 
-Every page must have answers a teacher can check in an answer key. Do not plan pages that depend on what the student draws, collects, observes or writes about their own life (draw-your-own, collages, nature walks, "write a story about…") — plan labeling, matching, sorting, fill-in or short-answer pages with one correct answer. Keep vocabulary at the set's grade level (word banks and labels must use words that grade can read), and do not plan matching pictures of look-alike items (e.g. different leaf species) that the image generator cannot draw reliably.${hybridOnlyBlock}
+Every page must have answers a teacher can check in an answer key. Do not plan pages that depend on what the student draws, collects, observes or writes about their own life (draw-your-own, collages, nature walks, "write a story about…") — plan labeling, matching, sorting, fill-in or short-answer pages with one correct answer. Teach only what the chosen grade is taught (CCSS): no even/odd numbers before Grade 2, no multiplication or division before Grade 3, no fractions in Kindergarten, no decimals before Grade 4, no negative numbers before Grade 6 — a Kindergarten math set counts, compares and adds/subtracts within 10. Keep vocabulary at the set's grade level (word banks and labels must use words that grade can read), and do not plan matching pictures of look-alike items (e.g. different leaf species) that the image generator cannot draw reliably.${hybridOnlyBlock}
 
 Step 3: For the tptListing, pick 1–3 subjectAreas from this exact list ONLY (use exact strings):
 ${subjectList}
@@ -455,6 +456,12 @@ export function validate(plan, maxPages, packageType) {
   if (!plan.setTitle) throw new Error('Missing setTitle')
   if (!Array.isArray(plan.pages) || plan.pages.length < 2)
     throw new Error('pages array must have at least 2 items')
+  // A concept the chosen grade is not taught yet (11-29: an even/odd page in a K set).
+  if (plan.gradeLevel) {
+    const found = [{ where: 'the set title', text: plan.setTitle }, ...plan.pages.filter(p => p.type === 'worksheet' || p.type === 'activity').map(p => ({ where: `page ${p.pageNum}`, text: `${p.filename ?? ''} ${p.imagePrompt ?? ''}`.replace(/[-_]+/g, ' ') }))]
+      .flatMap(({ where, text }) => aboveGradeConcepts(plan.gradeLevel, text).map(c => `${where}: ${c.concept} (taught in ${c.grade === 0 ? 'Kindergarten' : `Grade ${c.grade}`})`))
+    if (found.length) throw new Error(`${[...new Set(found)].join('; ')} — above ${plan.gradeLevel}; replace with skills that grade is taught`)
+  }
   const range = PAGE_RANGES[packageType]
   const pageMax = packageType === 'large' ? maxPages : range.max
   const count = plan.pages.length

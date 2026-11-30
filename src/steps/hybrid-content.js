@@ -22,6 +22,7 @@ import { cleanText, LayoutOverflowError } from '../lib/layout/measure.js'
 import { renderLayout } from '../lib/layout/index.js'
 import { validateChart, repairChart, CHART_TYPES, CHART_ICONS, CHART_LIMITS } from '../lib/chart-page.js'
 import { mapWithConcurrency } from '../lib/concurrency.js'
+import { aboveGradeIssues, gradeGuardLine } from '../lib/grade-guard.js'
 import { isOpenEndedQuestion, noPrintedOptionsIssue, isLayoutQuestion, chunk, recheckWithSplit, recheckConcurrency, RECHECK_PAGES_PER_CALL } from './generate-content.js'
 
 export const HYBRID_LAYOUTS = ['questions', 'fill_blank', 'multiple_choice', 'matching', 'sorting', 'labeling', 'table_fill', 'shapes', 'activity_art', 'chart']
@@ -387,7 +388,7 @@ Every page is typeset by code from the structured data you return. Pick ONE layo
 - questions: questions [{num, question, answer}], ${qMin}–${qMax} items. Short-answer knowledge questions or word problems (no options are printed, so never "Which of the following…" and never a letter answer).
 - multiple_choice: questions [{num, question, options (2–4), answer}], ${qMin}–${qMax} items — the questions list is never empty, and each item carries its own options. answer = the letter (A–D) of the one correct option; options distinct.
 - fill_blank: wordBank (the answers, ≤3 words each) + sentences [{num, sentence, answer}], ${qMin}–${qMax} items. Each sentence contains "___" where its answer goes and never contains the answer itself; every answer is in wordBank.
-- matching: pairs [{term, match}], 4–8 pairs. term ≤${LIMITS.term} chars, match ≤12 words (a definition, unique fact or word). Code shuffles the right column.
+- matching: pairs [{term, match}], 4–8 pairs. term ≤${LIMITS.term} chars, match ≤12 words (a definition, unique fact or word). Code shuffles the right column. Both columns are printed as text only: never "picture of 3 acorns" / "image of…" — write the numeral or words ("3", "three acorns").
 - sorting: categories (a list of 2–3 heading strings, e.g. ["Living", "Nonliving"]) + sortItems [{word, category}], 6–12 items, each category used at least twice. Each word is 1–3 words (a short simile or idiom such as "as busy as a bee" may be up to ${LIMITS.word} characters), never a whole sentence, and its category is spelled exactly as one of the headings.
 - labeling: subject (one concrete thing drawn large, e.g. "a sunflower plant") + labels [{word, clue}], 4–6 labels. The student writes the word from the word bank next to each numbered clue. A clue describes the part's job or look in words and never contains its word.
 - table_fill: columns (2–4 headers) + rows (3–6 rows, each the same length as columns). A blank cell is written as its answer in square brackets, e.g. ["Cat", "4", "[8]"]. Every blank must follow from the rest of its row (a rule named in the header such as "Total" or "Double") or from a well-known fact. Optional: up to 3 questions that need the table (compare, total, difference) — never one whose answer is just a blank or a printed cell.
@@ -411,7 +412,7 @@ Content rules:
   Bad (plants): sprout – "first shoot from a seed", seedling – "young plant with a few leaves" (each fits both). Good: root – "Holds the plant in the soil"; pollen – "Yellow dust bees carry from flower to flower".
 - Sorting: every word clearly belongs to exactly one category and appears only once. The page prints only the headings and the words, so the rule must be decidable from them: a category the student knows from the word itself ("Living", "Even numbers"), or a value printed IN the word ("Toy trains: 62" under "More than 50 sold"). Never sort by data from another page or a chart ("More than 50 sold" for "Toy trains" alone).
 - Use only words a ${plan.gradeLevel} student can read; avoid technical terms unless the page defines them.
-- Answers are short: a word, number or short phrase.
+${gradeGuardLine(plan.gradeLevel) ? `- ${gradeGuardLine(plan.gradeLevel)} Keep the page's own skill (counting, number bonds…) at a level that grade practises.\n` : ''}- Answers are short: a word, number or short phrase.
 
 Pages:
 ${pageList}
@@ -499,6 +500,31 @@ export function inferLayout(raw, page = null) {
   return hint
 }
 
+const POSITIONAL_OPTION = /\b(?:all|none|both) of (?:the )?(?:above|these|them)\b|\b[A-D] and [A-D]\b/i
+/**
+ * When 3+ multiple-choice questions all answer the same letter (a pattern students
+ * spot), move question k's correct option to position k mod n, in place. Skipped
+ * when an option refers to other options ("All of the above"). Returns true if
+ * anything moved. Pure apart from mutating `qs`.
+ */
+export function spreadAnswerLetters(qs) {
+  const idx = qs.map(q => LETTERS.indexOf(q.answer))
+  if (qs.length < 3 || qs.some((q, k) => idx[k] < 0 || idx[k] >= (q.options?.length ?? 0)) || new Set(idx).size > 1) return false
+  if (qs.some(q => q.options.some(o => POSITIONAL_OPTION.test(o)))) return false
+  let moved = false
+  qs.forEach((q, k) => {
+    const from = idx[k]
+    const to = k % q.options.length
+    if (to === from) return
+    const opts = [...q.options];
+    [opts[from], opts[to]] = [opts[to], opts[from]]
+    q.options = opts
+    q.answer = LETTERS[to]
+    moved = true
+  })
+  return moved
+}
+
 /** A printable title from the plan page ("plant-life-cycle" → "Plant Life Cycle"). Pure. */
 export function titleFromPage(page) {
   const words = String(page?.filename ?? '').replace(/\.(png|pdf)$/i, '').replace(/^\d+[-_\s]*/, '').split(/[-_\s]+/).filter(Boolean)
@@ -531,6 +557,8 @@ const READS_MISSING = [
   /\b(?:sentence|section|row|item|card|example|box|step|column) (?:\d+|[A-H])\b/,
   /\b(?:first|second|third|fourth|fifth|last) (?:picture|image|word|row|column|box)\b/i,
 ]
+const READS_ROWS = /\b(?:row|column|group|graph|chart|data)\b/i
+const ROWS_TO_CHART_HINT = 'these questions count rows/groups of objects that a questions page never draws — return this page as layout "chart" instead: a pictograph whose categories are the rows (e.g. "chart": {"type": "pictograph", "icon": "circle", "categories": [{"label": "Row 1", "value": 7}, {"label": "Row 2", "value": 9}]}) with the same questions, each naming its row ("How many are in Row 1?")'
 /** True if a question reads something a questions page does not print. Pure — exported for unit testing. */
 export const readsOtherPageContent = (q) => READS_MISSING.some(re => re.test(String(q ?? '')))
 
@@ -692,6 +720,21 @@ function studentTexts(layout, spec, questions) {
   if (layout === 'matching') spec.pairs?.forEach((p, i) => { add(`pair ${i + 1}`, p.term); add(`pair ${i + 1}`, p.match) })
   if (layout === 'labeling') spec.labels?.forEach((l, i) => add(`clue ${i + 1}`, l.clue))
   if (layout === 'activity_art') { add('instruction', spec.instruction); spec.tasks?.forEach((t, i) => add(`task ${i + 1}`, t)) }
+  return out
+}
+
+// Options, pairs, sort items and word-bank entries are printed as text in boxes: the
+// page draws no picture there, so "picture of 3 acorns" (11-29 matching page) is a
+// promise the page never keeps.
+const PICTURE_OPTION = /\b(?:picture|image|drawing|illustration|photo|icon|clip ?art)s?\s+(?:of|showing|with)\b|\[\s*(?:picture|image|drawing|icon)\b/i
+/** Issues for option-like texts that refer to a picture the page does not draw. Pure. */
+export function pictureOptionIssues(layout, spec) {
+  const out = []
+  const check = (label, t) => { if (PICTURE_OPTION.test(String(t ?? ''))) out.push(`${label} refers to a picture the page does not draw: "${String(t).slice(0, 60)}" — write the numeral or words instead (e.g. "3" or "three acorns")`) }
+  if (layout === 'matching') spec.pairs?.forEach((p, i) => { check(`pair ${i + 1}`, p.term); check(`pair ${i + 1}`, p.match) })
+  if (layout === 'multiple_choice') spec.questions?.forEach(q => q.options?.forEach(o => check(`q${q.num} option`, o)))
+  if (layout === 'sorting') spec.items?.forEach((it, i) => check(`sort item ${i + 1}`, it.word))
+  if (layout === 'fill_blank') spec.wordBank?.forEach(w => check('word bank entry', w))
   return out
 }
 
@@ -907,6 +950,7 @@ export function normalizeHybridPage(raw) {
         if (i >= 0) answer = LETTERS[i]
         return { num: q.num, question: q.question, options, answer }
       })
+      if (spreadAnswerLetters(out)) repairs.push('every answer had the same letter — correct options moved to spread A–D')
       spec = { questions: out }
       questions = out
       break
@@ -1081,7 +1125,18 @@ export function validateHybridPage(norm_, { packageType = 'small', plan = null, 
   // A questions / multiple-choice page prints only its questions, so none may read a
   // story, list, row or icon that is not on the page.
   if (layout === 'questions' || layout === 'multiple_choice') {
-    for (const q of asked ?? []) if (readsOtherPageContent(q.question)) issues.push(`q${q.num} refers to something not printed on the page (a story, list, row or icon): "${q.question.slice(0, 80)}"`)
+    const missing = (asked ?? []).filter(q => readsOtherPageContent(q.question))
+    for (const q of missing) issues.push(`q${q.num} refers to something not printed on the page (a story, list, row or icon): "${q.question.slice(0, 80)}"`)
+    // Rows / groups of objects to count only exist on a chart page: say so first, or
+    // the model keeps re-sending the same row questions (11-29 p2, 3 attempts → legacy).
+    if (missing.some(q => READS_ROWS.test(q.question))) issues.unshift(ROWS_TO_CHART_HINT)
+  }
+  issues.push(...pictureOptionIssues(layout, spec))
+  // A concept the set's grade is not taught yet (11-29: even/odd in a K set).
+  if (plan?.gradeLevel) {
+    const texts = [page?.title, norm_.title, ...(spec.categories ?? []), ...(spec.items ?? []).map(it => it.word), ...(spec.wordBank ?? []),
+      ...(questions ?? []).flatMap(q => [q.question, q.answer]), ...studentTexts(layout, spec, asked).map(([, t]) => t)]
+    issues.push(...aboveGradeIssues(plan.gradeLevel, texts.filter(Boolean).join('\n')))
   }
   if (layout !== 'chart' && layout !== 'shapes') {
     const dependent = layout === 'activity_art' ? artTextDependent : isPictureDependent

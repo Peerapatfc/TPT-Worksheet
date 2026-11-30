@@ -22,6 +22,8 @@ export const hybridPlans = [
       page(4, 'worksheet', 'favorite-fruit-picture-graph', 'A picture graph of favorite fruits in a class with questions about the data.'),
       page(5, 'worksheet', 'one-more-ten-more-table', 'A table to complete: number, one more, ten more, one less.'),
       page(6, 'worksheet', 'addition-word-problems', 'Addition word problems within 20 about apples and pumpkins. Decorated with a basket of apples.'),
+      // 2026-11-29 K set p2: "How many acorns are in the first row?" kept coming back on a questions page.
+      page(7, 'worksheet', 'count-acorns-in-rows', 'Count the acorns in each row (three rows of acorns) and write how many; which row has the most? Decorated with a squirrel.'),
     ],
   },
   {
