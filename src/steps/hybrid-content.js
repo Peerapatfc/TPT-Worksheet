@@ -22,6 +22,7 @@ import { cleanText, LayoutOverflowError } from '../lib/layout/measure.js'
 import { renderLayout } from '../lib/layout/index.js'
 import { validateChart, repairChart, CHART_TYPES, CHART_ICONS, CHART_LIMITS } from '../lib/chart-page.js'
 import { mapWithConcurrency } from '../lib/concurrency.js'
+import { aboveGradeIssues, gradeGuardLine } from '../lib/grade-guard.js'
 import { isOpenEndedQuestion, noPrintedOptionsIssue, isLayoutQuestion, chunk, recheckWithSplit, recheckConcurrency, RECHECK_PAGES_PER_CALL } from './generate-content.js'
 
 export const HYBRID_LAYOUTS = ['questions', 'fill_blank', 'multiple_choice', 'matching', 'sorting', 'labeling', 'table_fill', 'shapes', 'activity_art', 'chart']
@@ -411,7 +412,7 @@ Content rules:
   Bad (plants): sprout – "first shoot from a seed", seedling – "young plant with a few leaves" (each fits both). Good: root – "Holds the plant in the soil"; pollen – "Yellow dust bees carry from flower to flower".
 - Sorting: every word clearly belongs to exactly one category and appears only once. The page prints only the headings and the words, so the rule must be decidable from them: a category the student knows from the word itself ("Living", "Even numbers"), or a value printed IN the word ("Toy trains: 62" under "More than 50 sold"). Never sort by data from another page or a chart ("More than 50 sold" for "Toy trains" alone).
 - Use only words a ${plan.gradeLevel} student can read; avoid technical terms unless the page defines them.
-- Answers are short: a word, number or short phrase.
+${gradeGuardLine(plan.gradeLevel) ? `- ${gradeGuardLine(plan.gradeLevel)} Keep the page's own skill (counting, number bonds…) at a level that grade practises.\n` : ''}- Answers are short: a word, number or short phrase.
 
 Pages:
 ${pageList}
@@ -1099,6 +1100,12 @@ export function validateHybridPage(norm_, { packageType = 'small', plan = null, 
     for (const q of asked ?? []) if (readsOtherPageContent(q.question)) issues.push(`q${q.num} refers to something not printed on the page (a story, list, row or icon): "${q.question.slice(0, 80)}"`)
   }
   issues.push(...pictureOptionIssues(layout, spec))
+  // A concept the set's grade is not taught yet (11-29: even/odd in a K set).
+  if (plan?.gradeLevel) {
+    const texts = [page?.title, norm_.title, ...(spec.categories ?? []), ...(spec.items ?? []).map(it => it.word), ...(spec.wordBank ?? []),
+      ...(questions ?? []).flatMap(q => [q.question, q.answer]), ...studentTexts(layout, spec, asked).map(([, t]) => t)]
+    issues.push(...aboveGradeIssues(plan.gradeLevel, texts.filter(Boolean).join('\n')))
+  }
   if (layout !== 'chart' && layout !== 'shapes') {
     const dependent = layout === 'activity_art' ? artTextDependent : isPictureDependent
     const pic = studentTexts(layout, spec, asked).filter(([, t]) => dependent(t)).map(([label, t]) => `${label} depends on the picture: "${t.slice(0, 80)}"`)
