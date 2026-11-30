@@ -387,7 +387,7 @@ Every page is typeset by code from the structured data you return. Pick ONE layo
 - questions: questions [{num, question, answer}], ${qMin}–${qMax} items. Short-answer knowledge questions or word problems (no options are printed, so never "Which of the following…" and never a letter answer).
 - multiple_choice: questions [{num, question, options (2–4), answer}], ${qMin}–${qMax} items — the questions list is never empty, and each item carries its own options. answer = the letter (A–D) of the one correct option; options distinct.
 - fill_blank: wordBank (the answers, ≤3 words each) + sentences [{num, sentence, answer}], ${qMin}–${qMax} items. Each sentence contains "___" where its answer goes and never contains the answer itself; every answer is in wordBank.
-- matching: pairs [{term, match}], 4–8 pairs. term ≤${LIMITS.term} chars, match ≤12 words (a definition, unique fact or word). Code shuffles the right column.
+- matching: pairs [{term, match}], 4–8 pairs. term ≤${LIMITS.term} chars, match ≤12 words (a definition, unique fact or word). Code shuffles the right column. Both columns are printed as text only: never "picture of 3 acorns" / "image of…" — write the numeral or words ("3", "three acorns").
 - sorting: categories (a list of 2–3 heading strings, e.g. ["Living", "Nonliving"]) + sortItems [{word, category}], 6–12 items, each category used at least twice. Each word is 1–3 words (a short simile or idiom such as "as busy as a bee" may be up to ${LIMITS.word} characters), never a whole sentence, and its category is spelled exactly as one of the headings.
 - labeling: subject (one concrete thing drawn large, e.g. "a sunflower plant") + labels [{word, clue}], 4–6 labels. The student writes the word from the word bank next to each numbered clue. A clue describes the part's job or look in words and never contains its word.
 - table_fill: columns (2–4 headers) + rows (3–6 rows, each the same length as columns). A blank cell is written as its answer in square brackets, e.g. ["Cat", "4", "[8]"]. Every blank must follow from the rest of its row (a rule named in the header such as "Total" or "Double") or from a well-known fact. Optional: up to 3 questions that need the table (compare, total, difference) — never one whose answer is just a blank or a printed cell.
@@ -692,6 +692,21 @@ function studentTexts(layout, spec, questions) {
   if (layout === 'matching') spec.pairs?.forEach((p, i) => { add(`pair ${i + 1}`, p.term); add(`pair ${i + 1}`, p.match) })
   if (layout === 'labeling') spec.labels?.forEach((l, i) => add(`clue ${i + 1}`, l.clue))
   if (layout === 'activity_art') { add('instruction', spec.instruction); spec.tasks?.forEach((t, i) => add(`task ${i + 1}`, t)) }
+  return out
+}
+
+// Options, pairs, sort items and word-bank entries are printed as text in boxes: the
+// page draws no picture there, so "picture of 3 acorns" (11-29 matching page) is a
+// promise the page never keeps.
+const PICTURE_OPTION = /\b(?:picture|image|drawing|illustration|photo|icon|clip ?art)s?\s+(?:of|showing|with)\b|\[\s*(?:picture|image|drawing|icon)\b/i
+/** Issues for option-like texts that refer to a picture the page does not draw. Pure. */
+export function pictureOptionIssues(layout, spec) {
+  const out = []
+  const check = (label, t) => { if (PICTURE_OPTION.test(String(t ?? ''))) out.push(`${label} refers to a picture the page does not draw: "${String(t).slice(0, 60)}" — write the numeral or words instead (e.g. "3" or "three acorns")`) }
+  if (layout === 'matching') spec.pairs?.forEach((p, i) => { check(`pair ${i + 1}`, p.term); check(`pair ${i + 1}`, p.match) })
+  if (layout === 'multiple_choice') spec.questions?.forEach(q => q.options?.forEach(o => check(`q${q.num} option`, o)))
+  if (layout === 'sorting') spec.items?.forEach((it, i) => check(`sort item ${i + 1}`, it.word))
+  if (layout === 'fill_blank') spec.wordBank?.forEach(w => check('word bank entry', w))
   return out
 }
 
@@ -1083,6 +1098,7 @@ export function validateHybridPage(norm_, { packageType = 'small', plan = null, 
   if (layout === 'questions' || layout === 'multiple_choice') {
     for (const q of asked ?? []) if (readsOtherPageContent(q.question)) issues.push(`q${q.num} refers to something not printed on the page (a story, list, row or icon): "${q.question.slice(0, 80)}"`)
   }
+  issues.push(...pictureOptionIssues(layout, spec))
   if (layout !== 'chart' && layout !== 'shapes') {
     const dependent = layout === 'activity_art' ? artTextDependent : isPictureDependent
     const pic = studentTexts(layout, spec, asked).filter(([, t]) => dependent(t)).map(([label, t]) => `${label} depends on the picture: "${t.slice(0, 80)}"`)
