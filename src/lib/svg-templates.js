@@ -127,17 +127,32 @@ ${body}`)
 }
 
 /**
+ * Header title on one line: shrink to fit (34 → 24px); still too long → the part
+ * before " | " (TPT-style titles), else the first line with "…". It used to take
+ * the first wrapped line, cutting the 11-30 title mid-phrase. Pure.
+ */
+export function headerTitle(setTitle, maxWidth = PAGE_W - 120) {
+  const full = String(setTitle ?? '').trim()
+  const fit = (t) => { const size = fitFontSize([t], maxWidth, 34, 24); return { lines: wrapText(t, maxWidth, size, true), size } }
+  let { lines, size } = fit(full)
+  if (lines.length <= 1) return { title: lines[0] ?? '', size }
+  const head = full.split(/\s+\|\s+/)[0]
+  if (head !== full) ({ lines, size } = fit(head))
+  return { title: lines.length <= 1 ? lines[0] : `${lines[0].replace(/[\s,;:–-]+$/, '')}…`, size }
+}
+
+/**
  * Full portrait page: white background, theme-color border and header bar with
  * the set title and "{grade} | {label}" — the frame every template page shares.
  */
 export function pageSvg(plan, label, body) {
   const color = safeColor(plan.themeColor)
-  const title = wrapText(plan.setTitle, PAGE_W - 120, 34, true)[0]
+  const { title, size } = headerTitle(plan.setTitle)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}" viewBox="0 0 ${PAGE_W} ${PAGE_H}">
 <rect width="100%" height="100%" fill="#fff"/>
 <rect x="14" y="14" width="${PAGE_W - 28}" height="${PAGE_H - 28}" fill="none" stroke="${color}" stroke-width="14"/>
 <rect x="21" y="21" width="${PAGE_W - 42}" height="118" fill="${color}"/>
-${text(PAGE_W / 2, 72, title, { size: 34, weight: 'bold', fill: '#fff', anchor: 'middle' })}
+${text(PAGE_W / 2, 72, title, { size, weight: 'bold', fill: '#fff', anchor: 'middle' })}
 ${text(PAGE_W / 2, 116, `${plan.gradeLevel ?? ''} | ${label}`, { size: 24, weight: 'bold', fill: '#fff', anchor: 'middle' })}
 ${body}
 </svg>`

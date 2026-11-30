@@ -65,3 +65,18 @@ describe('F: multiple-choice answer letters', () => {
     expect(aota.spec.questions.map(q => q.answer)).toEqual(['A', 'A', 'A'])
   })
 })
+
+describe('F: template page header title', () => {
+  it('fits a long title on one line instead of cutting it at the first wrap', async () => {
+    const { headerTitle } = await import('../src/lib/svg-templates.js')
+    const short = headerTitle('Acorn Counting')
+    expect(short).toEqual({ title: 'Acorn Counting', size: 34 })
+    const mid = headerTitle('Holiday Sales Bar Graphs Worksheets | Grade 3 Data')
+    expect(mid.title).toBe('Holiday Sales Bar Graphs Worksheets | Grade 3 Data')
+    expect(mid.size).toBeLessThan(34)
+    const long = headerTitle('Holiday Sales Bar Graphs and Picture Graphs | Grade 3 Data Analysis Practice Pack for Centers')
+    expect(long.title).toBe('Holiday Sales Bar Graphs and Picture Graphs')
+    const huge = headerTitle('Winter Holiday Sales Bar Graphs and Picture Graphs Worksheets for Third Grade Data Analysis')
+    expect(huge.title).toMatch(/…$/)
+  })
+})
