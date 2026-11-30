@@ -4,7 +4,7 @@
 // notification and logged at the end of the run.
 const notes = []
 
-/** @param {'qa_failed'|'overflow'|'degraded'|'question_rewritten'|'answer_corrected'|'answer_leak'|'fallback'|'image_spec_updated'|'spec_mismatch'} kind */
+/** @param {'qa_failed'|'overflow'|'degraded'|'question_rewritten'|'answer_corrected'|'answer_leak'|'fallback'|'image_spec_updated'|'spec_mismatch'|'listing'|'layout_inferred'} kind */
 export function addReviewNote(kind, message) {
   notes.push({ kind, message })
 }
@@ -28,6 +28,8 @@ const SECTIONS = [
   ['answer_corrected', '✏️ Answers corrected by the recheck'],
   ['image_spec_updated', '🖼️ Image specs rewritten to match corrected questions'],
   ['answer_leak', '🧹 Answers removed from image specs'],
+  ['layout_inferred', '🧩 Pages whose layout was inferred (the model named none) — check the page type fits'],
+  ['listing', '🏷️ Listing claims removed (codes/features the set does not have) — reread the description'],
 ]
 
 /**

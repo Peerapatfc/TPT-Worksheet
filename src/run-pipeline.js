@@ -1,4 +1,4 @@
-import { brainstorm } from './steps/brainstorm.js'
+import { brainstorm, sanitizeListingClaims } from './steps/brainstorm.js'
 import { generateContent } from './steps/generate-content.js'
 import { generatePages } from './steps/generate-pages.js'
 import { generateMarketingSlides } from './steps/generate-marketing-slides.js'
@@ -69,6 +69,9 @@ async function runSteps() {
   appendLog({ step: 'brainstorm', status: 'ok', topic: plan.setTitle, pageCount: plan.pageCount, packageType })
 
   const planWithContent = await generateContent(plan)
+  // The listing was written before the pages had content: drop codes/features the set lacks.
+  // planWithContent shares plan.tptListing, so the uploaded tpt-listing.txt gets the fix.
+  for (const r of sanitizeListingClaims(planWithContent)) addReviewNote('listing', r)
   // generateContent throws if Groq returns nothing; a partial result is reported here.
   const contentPages = planWithContent.pages.filter(p => p.type === 'worksheet' || p.type === 'activity')
   // A hybrid colouring page (activity_art) has content but no questions.

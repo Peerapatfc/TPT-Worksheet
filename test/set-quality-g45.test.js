@@ -10,6 +10,9 @@ import { NBSP } from '../src/lib/layout/measure.js'
 import { chartPageSvg, chartUnit } from '../src/lib/chart-page.js'
 import { chartLayoutPageSvg, renderChartPageSvg } from '../src/lib/layout/chart.js'
 import { assertLayout } from './helpers/layout.js'
+import { sanitizeListingClaims } from '../src/steps/brainstorm.js'
+import { buildReviewMessage } from '../src/lib/review-notes.js'
+import { readFileSync } from 'node:fs'
 
 describe('multiple choice: distractor equal to the answer', () => {
   const mc = (question, options, answer) => ({ questions: [{ num: 1, question, options, answer }] })
@@ -187,5 +190,81 @@ describe('chart page: key text and shared frame', () => {
     const many = Array.from({ length: 40 }, (_, i) => ({ num: i + 1, question: `A long question number ${i + 1} about the picture graph that wraps over a few lines of text on the page?`, answer: 'A sentence-long answer that needs writing lines under the question.' }))
     const svg = renderChartPageSvg(plan, chartPage(picto('pizzas'), many))
     expect(svg).toContain('Page 16 of 25')
+  })
+})
+
+describe('listing over-claims (sanitizeListingClaims)', () => {
+  const pages = () => [
+    { pageNum: 1, type: 'cover', filename: 'cover', imagePrompt: 'Cover with number lines and puzzles' },
+    { pageNum: 2, type: 'worksheet', filename: 'equivalent-fraction-matching', imagePrompt: 'number line', content: { title: 'Equivalent Fraction Matching', layout: 'matching', pairs: [{ term: '1/2', match: '2/4' }] } },
+    { pageNum: 3, type: 'worksheet', filename: 'fraction-multiple-choice', content: { title: 'Fraction Multiple Choice', layout: 'multiple_choice', questions: [{ num: 1, question: 'Which fraction equals 1/2?', answer: 'A' }] } },
+    { pageNum: 4, type: 'answer_key', filename: 'answer_key_page_1', content: null },
+  ]
+  const plan = (description, keywords = [], over = {}) => ({
+    educationStandards: { framework: 'CCSS', codes: ['CCSS.MATH.CONTENT.4.NF.A.1'] },
+    tptListing: { title: 'Fraction Equivalence Worksheets | Grade 4', description, keywords },
+    pages: pages(),
+    ...over,
+  })
+
+  it('drops standard codes the plan does not list, keeps listed ones (short or full form)', () => {
+    const p = plan('Practice equivalent fractions. Aligned to CCSS 4.NF.A.1, 4.NF.A.2 and 4.NF.B.3. Answer keys included.', ['4.NF.A.1', '4.NF.B.3 worksheets', 'fractions'])
+    const removed = sanitizeListingClaims(p)
+    expect(p.tptListing.description).toBe('Practice equivalent fractions. Aligned to CCSS 4.NF.A.1. Answer keys included.')
+    expect(p.tptListing.keywords).toEqual(['4.NF.A.1', 'fractions'])
+    expect(removed.join(' ')).toMatch(/4\.NF\.A\.2/)
+  })
+
+  it('drops every code when the plan has none, and NGSS codes too', () => {
+    const p = plan('Fun fractions (4.NF.A.1). Also covers 3-LS1-1. Great review.', [], { educationStandards: { framework: null, codes: [] } })
+    sanitizeListingClaims(p)
+    expect(p.tptListing.description).toBe('Fun fractions. Great review.')
+  })
+
+  it('removes sentences, bullets and keywords claiming features no page has', () => {
+    const p = plan('Students master equivalent fractions.\n• Number line practice for every skill\n• Matching and multiple choice pages\nIncludes word problems and fun puzzles! Answer keys included.', ['number line worksheets', 'fraction matching', 'word search', 'fractions'])
+    const removed = sanitizeListingClaims(p)
+    expect(p.tptListing.description).toBe('Students master equivalent fractions.\n• Matching and multiple choice pages\nAnswer keys included.')
+    expect(p.tptListing.keywords).toEqual(['fraction matching', 'fractions'])
+    expect(removed.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('keeps a feature claim when a page actually has it (filename, title, layout or content)', () => {
+    const p = plan('Includes number line practice. Solve word problems. A coloring page too. Cut and paste fun.', ['number line', 'word problems', 'coloring', 'cut and paste'])
+    p.pages[1].filename = 'fractions-on-a-number-line'
+    p.pages[2].content.questions[0].question = 'Word problem: Sam ate 2/4 of a pizza. Which fraction equals 2/4?'
+    p.pages.push({ pageNum: 5, type: 'activity', filename: 'fraction-art', content: { title: 'Fraction Art', layout: 'activity_art' } })
+    p.pages.push({ pageNum: 6, type: 'activity', filename: 'cut-and-paste-sort', content: { title: 'Sort', layout: 'sorting' } })
+    const before = structuredClone(p.tptListing)
+    expect(sanitizeListingClaims(p)).toEqual([])
+    expect(p.tptListing).toEqual(before)
+  })
+
+  it('never empties the description', () => {
+    const p = plan('Fun puzzles and number line games!', ['puzzles'])
+    sanitizeListingClaims(p)
+    expect(p.tptListing.description).toBe('Fun puzzles and number line games!')
+    expect(p.tptListing.keywords).toEqual([])
+  })
+
+  it('does nothing without a listing or pages', () => {
+    expect(sanitizeListingClaims({})).toEqual([])
+    expect(sanitizeListingClaims({ tptListing: { description: 'Puzzles.' } })).toEqual([])
+  })
+})
+
+describe('listing removals reach the review summary', () => {
+  it('has a listing section', () => {
+    const text = buildReviewMessage('Fractions', [{ kind: 'listing', message: 'keyword "puzzles"' }], 0)
+    expect(text).toMatch(/Listing claims removed.*\(1\):\n• keyword "puzzles"/)
+  })
+
+  it('run-pipeline sanitizes the listing after content generation', () => {
+    const src = readFileSync(new URL('../src/run-pipeline.js', import.meta.url), 'utf8')
+    const gen = src.indexOf('await generateContent(plan)')
+    const san = src.indexOf('sanitizeListingClaims(planWithContent)')
+    expect(gen).toBeGreaterThan(0)
+    expect(san).toBeGreaterThan(gen)
+    expect(src.indexOf('await uploadDrive(')).toBeGreaterThan(san)
   })
 })
