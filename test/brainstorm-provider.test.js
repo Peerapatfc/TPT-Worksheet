@@ -156,7 +156,10 @@ describe('brainstorm — Groq 400 tool_use_failed', () => {
     expect(createOnGemini).toHaveBeenCalledOnce()
     expect(createOnGemini.mock.calls[0][0]).toEqual(create.mock.calls[0][0])
     expect(JSON.stringify(costSummary())).toContain(MODELS.groqFallbackGemini)
-    expect(reviewNotes().some(n => n.kind === 'fallback' && /brainstorm/i.test(n.message))).toBe(true)
+    // One note only: the tool_use_failed replay note, not also the generic servedBy note.
+    const notes = reviewNotes().filter(n => n.kind === 'fallback')
+    expect(notes).toHaveLength(1)
+    expect(notes[0].message).toMatch(/^Brainstorm ran on Gemini: Groq returned 400 tool_use_failed/)
   })
 
   it('throws the 400 when tool_use_failed persists and no fallback is configured', async () => {

@@ -1,11 +1,12 @@
-// `matching` layout (word ↔ meaning): numbered terms on the left, lettered
+// `matching` layout (term ↔ partner; word ↔ meaning wording only on vocabulary
+// pages, see isVocabPage): numbered terms on the left, lettered
 // meanings on the right in a code-shuffled order (seeded by the terms, never in
 // answer order), a connector dot on each inner card edge for drawing lines and a
 // small box for writing the letter. The key comes from the same shuffle
 // (layoutAnswerKey). Overflow: shrink, drop the illustration, then throw.
 import { measureText, wrapText, cleanText } from './measure.js'
 import { textEl, numberBadge, answerBox, r1 } from './decor.js'
-import { page, textBox, DESC } from './worksheet.js'
+import { page, textBox, DESC, isVocabPage, specInstruction } from './worksheet.js'
 import { LETTERS, matchingOrder } from './specs.js'
 
 const card = (x, y, w, h, s, pal) => `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" rx="${r1(s * 0.55)}" fill="${pal.pale}" stroke="${pal.accent}" stroke-width="2.5"/>`
@@ -75,7 +76,9 @@ export function matchingPageSvg(plan, pg, spec, { art = null } = {}) {
   const terms = spec.pairs.map(p => cleanText(p.term).trim())
   return page(plan, pg, {
     art,
-    instructionText: 'Draw a line from each word to its meaning. Write the letter in the box.',
+    instructionText: specInstruction(spec) ?? (isVocabPage(pg)
+      ? 'Draw a line from each word to its meaning. Write the letter in the box.'
+      : 'Match each item on the left to its partner on the right. Write the letter in the box.'),
     blocksFor: (s, pal) => {
       const termW = Math.max(...terms.map(t => measureText(t, s, { bold: true })))
       return terms.map((t, i) => pairRow(t, i + 1, cleanText(spec.pairs[order[i]].match).trim(), LETTERS[i], s, pal, termW))

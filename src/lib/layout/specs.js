@@ -87,6 +87,35 @@ function optionIndex(q) {
   return hits.length === 1 ? hits[0] : -1
 }
 
+/**
+ * Numeric value of an option written as an integer, decimal, fraction (a/b) or
+ * mixed number (a b/c); null for anything else (words, units, b = 0). Pure.
+ */
+export function numericValue(v) {
+  const t = str(v).replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ')
+  let m = t.match(/^(-?)(\d+) (\d+)\/(\d+)$/)
+  if (m) return Number(m[4]) === 0 ? null : (m[1] ? -1 : 1) * (Number(m[2]) + Number(m[3]) / Number(m[4]))
+  m = t.match(/^(-?\d+)\/(\d+)$/)
+  if (m) return Number(m[2]) === 0 ? null : Number(m[1]) / Number(m[2])
+  return /^-?(\d+(\.\d+)?|\.\d+)$/.test(t) ? Number(t) : null
+}
+
+// A question about the written FORM of a number ("in simplest form", "as a mixed
+// number") legitimately offers the same value in other forms as distractors.
+const FORM_QUESTION = /\b(simplest|lowest terms|simplif\w*|reduce\w*|mixed numbers?|improper|as a (decimal|fraction|whole number)|in (decimal|fraction) form|written as|write \S+ as)\b/i
+
+/** Options other than the answer that are numerically equal to it (two correct choices). Pure. */
+export function equivalentDistractors(q, answerIndex) {
+  if (answerIndex < 0 || FORM_QUESTION.test(str(q.question))) return []
+  const a = numericValue(q.options[answerIndex])
+  if (a === null) return []
+  return q.options.filter((o, i) => {
+    if (i === answerIndex) return false
+    const v = numericValue(o)
+    return v !== null && Math.abs(v - a) < 1e-9
+  })
+}
+
 function validateQuestions(qs, errs, label = 'questions') {
   if (!Array.isArray(qs)) return errs.push(`${label} must be an array`)
   qs.forEach((q, i) => {
@@ -106,6 +135,10 @@ const VALIDATORS = {
       if (q.options.some(o => !str(o) || str(o).length > LIMITS.text)) errs.push(`questions[${i}] has an empty or too long option`)
       if (dupes(q.options)) errs.push(`questions[${i}] has duplicate options`)
       else if (optionIndex(q) < 0) errs.push(`questions[${i}].answer "${str(q.answer)}" is not exactly one of its options`)
+      else {
+        const same = equivalentDistractors(q, optionIndex(q))
+        if (same.length) errs.push(`questions[${i}] has option(s) ${same.map(o => `"${str(o)}"`).join(', ')} equal to the answer "${str(q.options[optionIndex(q)])}" — two correct choices; make every wrong option a different value`)
+      }
     })
   },
   matching(spec, errs) {

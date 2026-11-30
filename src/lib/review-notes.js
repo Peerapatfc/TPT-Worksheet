@@ -4,9 +4,23 @@
 // notification and logged at the end of the run.
 const notes = []
 
-/** @param {'qa_failed'|'overflow'|'degraded'|'question_rewritten'|'answer_corrected'|'answer_leak'|'fallback'|'image_spec_updated'|'spec_mismatch'} kind */
+/** @param {'qa_failed'|'overflow'|'degraded'|'question_rewritten'|'answer_corrected'|'answer_leak'|'fallback'|'image_spec_updated'|'spec_mismatch'|'listing'|'layout_inferred'} kind */
 export function addReviewNote(kind, message) {
   notes.push({ kind, message })
+}
+
+// Steps already noted as answered by a fallback model (one note per step per run).
+const fallbackSteps = new Set()
+
+/**
+ * Note that `step`'s LLM call was answered by `servedBy` instead of the requested
+ * `model` (Groq → Gemini after Groq's daily limit). One note per step per run.
+ * `message` overrides the default text when the caller knows a more specific reason.
+ */
+export function noteModelFallback(step, servedBy, model, message) {
+  if (!servedBy || servedBy === model || fallbackSteps.has(step)) return
+  fallbackSteps.add(step)
+  addReviewNote('fallback', message ?? `${step}: Groq daily limit reached — answered by ${servedBy} instead of ${model}; spot-check this step's output`)
 }
 
 export function reviewNotes() {
@@ -16,6 +30,7 @@ export function reviewNotes() {
 /** Clear all notes (for tests). */
 export function resetReviewNotes() {
   notes.length = 0
+  fallbackSteps.clear()
 }
 
 const SECTIONS = [
@@ -28,6 +43,8 @@ const SECTIONS = [
   ['answer_corrected', '✏️ Answers corrected by the recheck'],
   ['image_spec_updated', '🖼️ Image specs rewritten to match corrected questions'],
   ['answer_leak', '🧹 Answers removed from image specs'],
+  ['layout_inferred', '🧩 Pages whose layout was inferred (the model named none) — check the page type fits'],
+  ['listing', '🏷️ Listing claims removed (codes/features the set does not have) — reread the description'],
 ]
 
 /**

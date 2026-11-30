@@ -166,7 +166,7 @@ describe('group 2 — duplicates and layout variety', () => {
     expect(buildHybridContentPrompt(plan, [five[3]], new Map(), suggested)).toContain('suggested layout: multiple_choice')
     // Groq ignores the suggestion and returns shapes for every page, each with different fractions.
     const shapesFor = (n) => ({ pageNum: n, title: `Shade ${n}`, layout: 'shapes', shapeItems: [2, 3, 4, 5].map(k => ({ kind: 'fraction', shape: 'bar', parts: k + n, shaded: n - 1, ask: 'shade' })) })
-    const mc = (n) => ({ pageNum: n, title: 'Equivalent Fractions', layout: 'multiple_choice', questions: [1, 2, 3, 4].map(k => ({ num: k, question: `Which fraction equals ${k}/${n}?`, options: [`${2 * k}/${2 * n}`, `${k + 1}/${n + 3}`], answer: 'A' })) })
+    const mc = (n) => ({ pageNum: n, title: 'Equivalent Fractions', layout: 'multiple_choice', questions: [1, 2, 3, 4].map(k => ({ num: k, question: `Which fraction equals ${k}/${n}?`, options: [`${2 * k}/${2 * n}`, `${k + 1}/${n + 4}`], answer: 'A' })) }) // n + 3 made 3/9 = 2/6 a second correct option
     const seen = []
     const fetchChunk = vi.fn(async (_p, group, feedback, _s, { suggested: sug }) => {
       seen.push({ pages: group.map(g => g.pageNum), fb: group.map(g => feedback.get(g.pageNum)?.[0] ?? null), sug })

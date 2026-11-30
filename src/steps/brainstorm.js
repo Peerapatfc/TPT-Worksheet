@@ -1,7 +1,7 @@
 import { resolveBrainstormProvider } from '../lib/brainstorm-provider.js'
 import { withRetry, isToolUseFailed } from '../llm/with-retry.js'
 import { recordUsage } from '../lib/cost-tracker.js'
-import { addReviewNote } from '../lib/review-notes.js'
+import { noteModelFallback } from '../lib/review-notes.js'
 import { PAGE_RANGES } from '../config/constants.js'
 import { TPT_SUBJECT_AREAS, TPT_TAGS } from '../config/tpt-taxonomy.js'
 import { worksheetPlanTool } from './schema/worksheet-plan.js'
@@ -85,6 +85,117 @@ export function sanitizeStandardsClaims(plan) {
   }
   if (Array.isArray(listing.keywords)) listing.keywords = listing.keywords.filter(k => !claims(k))
   return plan
+}
+
+// Standard codes as they appear in listing text: CCSS math (4.NF.A.1, K.CC.4),
+// CCSS ELA (RL.3.1, W.2.3) — optionally with their CCSS.… prefix — and NGSS (3-LS1-1).
+const STANDARD_CODE = /(?<![\w.-])(?:(?:CCSS\.MATH\.CONTENT\.)?(?:K|\d{1,2})\.[A-Z]{1,4}\.(?:[A-Z]\.)?\d{1,2}[a-z]?|(?:CCSS\.ELA-LITERACY\.)?(?:RL|RI|RF|W|SL|L)\.(?:K|\d{1,2})\.\d{1,2}[a-z]?|(?:K|\d|MS|HS)-(?:PS|LS|ESS|ETS)\d-\d{1,2})(?![\w-])/g
+const codeKey = (c) => String(c).toUpperCase().replace(/^CCSS\.(?:MATH\.CONTENT|ELA-LITERACY)\./, '').replace(/^(\w+\.[A-Z]+)\.[A-Z]\./, '$1.')
+
+// Features a listing may only claim when a content page has them. Keep this short
+// and explicit: each one was claimed by a real listing whose set had none.
+export const LISTING_FEATURES = [
+  ['number line', /\bnumber[\s-]lines?\b/i],
+  ['word problem', /\bword[\s-]problems?\b/i],
+  ['puzzle', /\bpuzzles?\b/i],
+  ['crossword', /\bcrosswords?\b/i],
+  ['word search', /\bword[\s-]?search(?:es)?\b/i],
+  ['maze', /\bmazes?\b/i],
+  ['coloring', /\bcolou?ring\b/i],
+  ['cut and paste', /\bcut[\s-]*(?:and|&|n)[\s-]*paste\b/i],
+  ['task cards', /\btask[\s-]cards?\b/i],
+]
+
+/** Text that shows what a content page actually has: filename, title, layout and content. */
+function pageEvidence(plan) {
+  return (plan.pages ?? [])
+    .filter(p => p.type === 'worksheet' || p.type === 'activity')
+    .map(p => {
+      const layout = p.content?.layout === 'activity_art' ? 'coloring page' : (p.content?.layout ?? '')
+      return [String(p.filename ?? '').replace(/[-_]+/g, ' '), p.content?.title ?? '', layout, JSON.stringify(p.content ?? {})].join(' ')
+    })
+    .join('\n')
+}
+
+const DANGLING = /\b(?:to|covers?|includes?|including|standards?|codes?|CCSS|NGSS|with|for|and)\W*$/i
+
+/** Remove unlisted codes from one piece of text and tidy the list punctuation left behind. */
+function stripCodes(text, isBacked) {
+  let changed = false
+  const out = text.replace(new RegExp(String.raw`(\s*(?:,|\band\b|&|\/|\bor\b)\s*)?(${STANDARD_CODE.source})`, 'g'), (m, sep, code) => {
+    if (isBacked(code)) return m
+    changed = true
+    return ''
+  })
+  if (!changed) return { text, changed }
+  return {
+    changed,
+    text: out
+      .replace(/\(\s*(?:,|and|&|\/|or)\s*/g, '(')
+      .replace(/\s*\(\s*\)/g, '')
+      .replace(/\s+[,;]\s*/g, ' ')
+      .replace(/(\b(?:to|covers?|standards?|codes?|CCSS|NGSS))\s*[,:]\s*(?=[.!?]|$)/gi, '$1')
+      .replace(/\s+([.!?,;:)])/g, '$1')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim(),
+  }
+}
+
+/**
+ * Drop listing claims the finished set cannot back: (a) standard codes not in
+ * plan.educationStandards.codes; (b) LISTING_FEATURES no content page's
+ * filename/title/layout/content mentions. Description sentences/bullets that
+ * claim a missing feature are removed (a sentence left with < 3 words after its
+ * codes are stripped goes too), keywords naming either are dropped. The
+ * description is never emptied: if nothing would remain it is kept as is.
+ * Run after content generation (pages need their content). Mutates the plan;
+ * returns what was removed (for the review summary). Pure otherwise.
+ */
+export function sanitizeListingClaims(plan) {
+  const listing = plan?.tptListing
+  if (!listing || !Array.isArray(plan.pages) || !plan.pages.length) return []
+  const removed = []
+  const backedKeys = new Set((plan.educationStandards?.codes ?? []).map(codeKey))
+  const isBacked = (code) => backedKeys.has(codeKey(code))
+  const evidence = pageEvidence(plan)
+  const missing = LISTING_FEATURES.filter(([, re]) => !re.test(evidence))
+  const claimsMissing = (t) => missing.find(([, re]) => re.test(t))?.[0] ?? null
+
+  if (typeof listing.description === 'string' && listing.description.trim()) {
+    const lines = listing.description.split('\n').map(line => {
+      const kept = []
+      for (const sentence of line.split(/(?<=[.!?])\s+/)) {
+        const feature = claimsMissing(sentence)
+        if (feature) { removed.push(`"${sentence.trim()}" (no ${feature} page)`); continue }
+        const { text, changed } = stripCodes(sentence, isBacked)
+        if (changed) {
+          removed.push(`standard code(s) not in the plan from "${sentence.trim()}"`)
+          // "Also covers 3-LS1-1." → "Also covers." says nothing: drop a sentence left dangling.
+          const words = text.replace(/^[\s•*\-–]+/, '').split(/\s+/).filter(w => /[A-Za-z0-9]/.test(w))
+          if (words.length < 2 || DANGLING.test(text)) continue
+        }
+        kept.push(text)
+      }
+      return { line, text: kept.join(' ') }
+    })
+    const next = lines
+      .filter(({ line, text }) => !line.trim() || text.replace(/^[\s•*\-–]+/, '').trim())
+      .map(({ line, text }) => (line.trim() ? text : line))
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+    if (/[A-Za-z]/.test(next)) listing.description = next
+    else removed.push('(description kept: every sentence over-claimed — rewrite it by hand)')
+  }
+  if (Array.isArray(listing.keywords)) {
+    listing.keywords = listing.keywords.filter(k => {
+      const feature = claimsMissing(k)
+      const codes = [...String(k).matchAll(STANDARD_CODE)].map(m => m[0]).filter(c => !isBacked(c))
+      if (feature || codes.length) removed.push(`keyword "${k}"`)
+      return !feature && !codes.length
+    })
+  }
+  return removed
 }
 
 /**
@@ -263,6 +374,7 @@ Call the generate_worksheet_plan function with the complete plan.`
       messages,
     }, llm.label)
     recordUsage('brainstorm', result.servedBy ?? llm.model, result.usage)
+    noteModelFallback('brainstorm', result.servedBy, llm.model)
 
     const assistantMsg = result.choices[0].message
     const toolCall = assistantMsg.tool_calls?.[0]
@@ -379,8 +491,12 @@ async function createPlanCompletion(client, request, label) {
       const onGemini = client.chat?.completions?.createOnGemini
       if (typeof onGemini !== 'function') throw err
       console.warn(`${label} 400 tool_use_failed ${attempt}× — replaying on the Gemini fallback`)
-      addReviewNote('fallback', `Brainstorm ran on Gemini: Groq returned 400 tool_use_failed ${attempt}×`)
-      return onGemini(request)
+      const result = await onGemini(request)
+      // Same one-note-per-step dedupe as the caller's noteModelFallback, so a Gemini
+      // replay yields this (more specific) note only.
+      noteModelFallback('brainstorm', result?.servedBy ?? 'Gemini', request.model,
+        `Brainstorm ran on Gemini: Groq returned 400 tool_use_failed ${attempt}×`)
+      return result
     }
   }
 }

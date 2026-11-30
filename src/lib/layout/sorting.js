@@ -4,7 +4,7 @@
 // each category's words (layoutAnswerKey). Overflow: shrink, drop art, throw.
 import { measureText, wrapText, fitText, cleanText, LayoutOverflowError } from './measure.js'
 import { textEl, answerLine, r1 } from './decor.js'
-import { page, textBox, wordBankBlock } from './worksheet.js'
+import { page, textBox, wordBankBlock, isVocabPage, specInstruction } from './worksheet.js'
 import { sortingOrder } from './specs.js'
 
 const norm = (v) => cleanText(v).trim().toLowerCase()
@@ -66,11 +66,14 @@ export function sortingPageSvg(plan, pg, spec, { art = null } = {}) {
   const words = order.map(i => cleanText(spec.items[i].word).trim())
   const perCat = spec.categories.map(c => spec.items.filter(it => norm(it.category) === norm(c)).length)
   const lineCount = Math.max(...perCat) + 1
+  const vocab = isVocabPage(pg)
   return page(plan, pg, {
     art,
-    instructionText: 'Read each word in the box. Write it in the correct column.',
+    instructionText: specInstruction(spec) ?? (vocab
+      ? 'Read each word in the box. Write it in the correct column.'
+      : 'Sort each item into the correct group. Write it in the correct column.'),
     blocksFor: (s, pal) => [
-      { ...wordBankBlock(words, s, pal, { label: 'Words to Sort' }), floatable: false, span: true },
+      { ...wordBankBlock(words, s, pal, { label: vocab ? 'Words to Sort' : 'Items to Sort' }), floatable: false, span: true },
       columnsBlock(spec.categories.map(c => cleanText(c).trim()), lineCount, s, pal),
     ],
     bandOnly: true,

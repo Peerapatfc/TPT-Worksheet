@@ -75,6 +75,17 @@ export function iconSvg(shape, cx, cy, r, color) {
   }
 }
 
+/**
+ * The unit word of a chart, without a key sentence the model sometimes writes
+ * into it ("Each circle = 1 item" → "item", "1 book" → "book"). Pure.
+ */
+export function chartUnit(unit) {
+  let u = String(unit ?? '').trim()
+  const eq = u.match(/=\s*(.*)$/)
+  if (eq) u = eq[1]
+  return u.replace(/^\d+\s+/, '').replace(/[.\s]+$/, '').trim()
+}
+
 // ---- charts (drawn inside the box x0..x1, y0..y1) --------------------------
 
 const LABEL_COLOR = '#222'
@@ -86,7 +97,9 @@ function pictograph(chart, color, x0, y0, x1, y1) {
   const keyH = 56
   const rowH = Math.min(92, (y1 - y0 - keyH) / n)
   const labelW = 230
-  const r = Math.min(rowH * 0.34, 24)
+  // Shrink the icons so the longest row (up to maxValue icons) stays inside x1.
+  const maxV = Math.max(1, ...chart.categories.map(c => c.value))
+  const r = Math.max(4, Math.min(rowH * 0.34, 24, ((x1 - x0 - labelW - 30) / maxV - 10) / 2))
   const step = r * 2 + 10
   let out = ''
   chart.categories.forEach((c, i) => {
@@ -101,10 +114,13 @@ function pictograph(chart, color, x0, y0, x1, y1) {
     for (let k = 0; k < c.value; k++) out += iconSvg(icon, x0 + labelW + 20 + r + k * step, cy, r, color)
   })
   const keyY = y0 + n * rowH + keyH / 2 + 4
-  const unit = chart.unit ? ` ${chart.unit}` : ''
-  out += iconSvg(icon, x0 + labelW + 20 + r, keyY, r * 0.8, color).replace('class="chart-icon"', 'class="chart-key"')
-  out += text(x0 + labelW + 20 + r * 2 + 14, keyY + 9, `= 1${unit}`, { size: 26, weight: 'bold', fill: LABEL_COLOR })
+  const u = chartUnit(chart.unit)
+  const kr = Math.max(r, 14)
+  // "Key:  Each ● = 1 item" — said once, whatever the model wrote into `unit`.
   out += text(x0, keyY + 9, 'Key:', { size: 26, weight: 'bold', fill: LABEL_COLOR })
+  out += text(x0 + labelW + 10, keyY + 9, 'Each', { size: 26, weight: 'bold', fill: LABEL_COLOR, anchor: 'end' })
+  out += iconSvg(icon, x0 + labelW + 20 + kr, keyY, kr * 0.8, color).replace('class="chart-icon"', 'class="chart-key"')
+  out += text(x0 + labelW + 20 + kr * 2 + 14, keyY + 9, `= 1${u ? ` ${u}` : ''}`, { size: 26, weight: 'bold', fill: LABEL_COLOR })
   return out
 }
 
@@ -126,8 +142,9 @@ function bar(chart, color, x0, y0, x1, y1) {
     out += `<line x1="${axisX}" y1="${y}" x2="${x1}" y2="${y}" stroke="${GRID}"/>`
     out += text(axisX - 12, y + 8, String(v), { size: 22, fill: LABEL_COLOR, anchor: 'end' })
   }
-  if (chart.unit) {
-    out += `<text x="${x0 + 14}" y="${(topY + baseY) / 2}" font-family="${FONT}" font-size="22" font-weight="bold" fill="${LABEL_COLOR}" text-anchor="middle" transform="rotate(-90 ${x0 + 14} ${(topY + baseY) / 2})">${escapeXml(`Number of ${chart.unit}`)}</text>`
+  const unit = chartUnit(chart.unit)
+  if (unit) {
+    out += `<text x="${x0 + 14}" y="${(topY + baseY) / 2}" font-family="${FONT}" font-size="22" font-weight="bold" fill="${LABEL_COLOR}" text-anchor="middle" transform="rotate(-90 ${x0 + 14} ${(topY + baseY) / 2})">${escapeXml(`Number of ${unit}`)}</text>`
   }
   const slot = (x1 - axisX) / n
   const barW = Math.min(110, slot * 0.6)
@@ -158,7 +175,8 @@ function table(chart, color, x0, y0, x1, y1) {
     return text(cx, y0 + rowH / 2 + 9, label, { size, weight: 'bold', fill: '#fff', anchor: 'middle' })
   }
   out += header(chart.labelHeader || 'Item', split - left, (left + split) / 2)
-  out += header(chart.valueHeader || (chart.unit ? `Number of ${chart.unit}` : 'Number'), left + w - split, (split + left + w) / 2)
+  const unit = chartUnit(chart.unit)
+  out += header(chart.valueHeader || (unit ? `Number of ${unit}` : 'Number'), left + w - split, (split + left + w) / 2)
   chart.categories.forEach((c, i) => {
     const top = y0 + (i + 1) * rowH
     out += `<rect x="${left}" y="${top}" width="${w}" height="${rowH}" fill="${i % 2 ? '#fff' : '#f4f4f4'}" stroke="${GRID}" class="chart-row"/>`
@@ -170,7 +188,20 @@ function table(chart, color, x0, y0, x1, y1) {
   return out
 }
 
-const DRAW = { pictograph, bar, table }
+export const DRAW = { pictograph, bar, table }
+
+/** Height a chart of this type takes when drawn by DRAW (box height y1 - y0). Pure. */
+export function chartBoxHeight(chart) {
+  const n = chart.categories.length
+  return {
+    table: Math.min(64, 545 / (n + 1)) * (n + 1),
+    pictograph: Math.min(92, (545 - 56) / n) * n + 56,
+    bar: 545,
+  }[chart.type]
+}
+
+/** "picture graph" / "bar graph" / "table" for the instruction. Pure. */
+export const chartNoun = (chart) => (chart.type === 'table' ? 'table' : chart.type === 'bar' ? 'bar graph' : 'picture graph')
 
 // ---- questions with answer lines --------------------------------------------
 
@@ -200,7 +231,7 @@ export function chartPageSvg(plan, page) {
   const chart = page.content.chart
   const left = 80
   const right = PAGE_W - 80
-  const noun = chart.type === 'table' ? 'table' : chart.type === 'bar' ? 'bar graph' : 'picture graph'
+  const noun = chartNoun(chart)
 
   let body = text(left, 196, `Use the ${noun} to answer the questions.`, { size: 27, weight: 'bold', fill: LABEL_COLOR })
   // Shrink a long chart title until it fits on one line (never truncate it).
@@ -208,12 +239,7 @@ export function chartPageSvg(plan, page) {
   let titleSize = 34
   while (titleSize > 20 && wrapText(title, right - left, titleSize, true).length > 1) titleSize -= 2
   body += text(PAGE_W / 2, 252, title, { size: titleSize, weight: 'bold', fill: color, anchor: 'middle' })
-  const n = chart.categories.length
-  const chartBottom = {
-    table: 285 + Math.min(64, 545 / (n + 1)) * (n + 1),
-    pictograph: 285 + Math.min(92, (545 - 56) / n) * n + 56,
-    bar: 830,
-  }[chart.type]
+  const chartBottom = 285 + chartBoxHeight(chart)
   body += DRAW[chart.type](chart, color, left, 285, right, chartBottom)
 
   const qTop = chartBottom + 30
