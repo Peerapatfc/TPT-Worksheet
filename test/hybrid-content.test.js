@@ -250,12 +250,13 @@ describe('structured recheck', () => {
 
   it('reverts corrections outside the page\'s choices and picture-dependent rewrites', () => {
     const fill = content(raw.fill)
-    const same = applyHybridCorrections(4, fill, [{ pageNum: 4, questionNum: 1, correctedAnswer: 'bean', reason: 'x' }], opts())
+    // A fill_blank answer outside the bank is no longer reverted: the bank is edited (recheck-wordbank.test.js).
+    const same = applyHybridCorrections(4, fill, [{ pageNum: 4, questionNum: 1, correctedAnswer: 'seed', reason: 'x' }], opts())
     expect(same).toEqual(fill)
     const q = content({ layout: 'questions', title: 'Q', questions: ['What is 2+2?', 'What is 3+3?', 'What is 4+4?', 'What is 5+5?'].map((x, i) => ({ num: i + 1, question: x, answer: '1' })) })
     const r = applyHybridCorrections(5, q, [{ pageNum: 5, questionNum: 1, correctedQuestion: 'How many apples are in the picture?', correctedAnswer: '3', reason: 'x' }], opts())
     expect(r).toEqual(q)
-    expect(reviewNotes().filter(n => n.kind === 'spec_mismatch')).toHaveLength(2)
+    expect(reviewNotes().filter(n => n.kind === 'spec_mismatch')).toHaveLength(1)
   })
 })
 

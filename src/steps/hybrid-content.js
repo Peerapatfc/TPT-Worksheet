@@ -22,6 +22,7 @@ import { cleanText, LayoutOverflowError } from '../lib/layout/measure.js'
 import { renderLayout } from '../lib/layout/index.js'
 import { validateChart, repairChart, fitChartTypeWords, fitChartIcon, CHART_TYPES, CHART_ICONS, CHART_LIMITS } from '../lib/chart-page.js'
 import { shapeSides, misSortedShapes } from '../lib/shape-sides.js'
+import { averageIssues } from '../lib/average-check.js'
 import { mapWithConcurrency } from '../lib/concurrency.js'
 import { aboveGradeIssues, gradeGuardLine } from '../lib/grade-guard.js'
 import { isOpenEndedQuestion, noPrintedOptionsIssue, isLayoutQuestion, chunk, recheckWithSplit, recheckConcurrency, RECHECK_PAGES_PER_CALL } from './generate-content.js'
@@ -391,7 +392,7 @@ Set: "${plan.setTitle}" | Grade: ${plan.gradeLevel} | Subject: ${plan.subject}
 Every page is typeset by code from the structured data you return. Pick ONE layout per page and fill ONLY that layout's fields (leave the others out):
 - questions: questions [{num, question, answer}], ${qMin}–${qMax} items. Short-answer knowledge questions or word problems (no options are printed, so never "Which of the following…" and never a letter answer).
 - multiple_choice: questions [{num, question, options (2–4), answer}], ${qMin}–${qMax} items — the questions list is never empty, and each item carries its own options. answer = the letter (A–D) of the one correct option; options distinct.
-- fill_blank: wordBank (the answers, ≤3 words each) + sentences [{num, sentence, answer}], ${qMin}–${qMax} items. Each sentence contains "___" where its answer goes and never contains the answer itself; every answer is in wordBank.
+- fill_blank: wordBank (the answers, ≤3 words each; an average/mean sentence must come out to a whole number — choose data that divides evenly) + sentences [{num, sentence, answer}], ${qMin}–${qMax} items. Each sentence contains "___" where its answer goes and never contains the answer itself; every answer is in wordBank.
 - matching: pairs [{term, match}], 4–8 pairs. term ≤${LIMITS.term} chars, match ≤12 words (a definition, unique fact or word). Code shuffles the right column. Both columns are printed as text only: never "picture of 3 acorns" / "image of…" — write the numeral or words ("3", "three acorns").
 - sorting: categories (a list of 2–3 heading strings, e.g. ["Living", "Nonliving"]) + sortItems [{word, category}], 6–12 items, each category used at least twice. Each word is 1–3 words (a short simile or idiom such as "as busy as a bee" may be up to ${LIMITS.word} characters), never a whole sentence, and its category is spelled exactly as one of the headings.
 - labeling: subject (one concrete thing drawn large, e.g. "a sunflower plant") + labels [{word, clue}], 4–6 labels. The student writes the word from the word bank next to each numbered clue. A clue describes the part's job or look in words and never contains its word.
@@ -1175,6 +1176,7 @@ export function validateHybridPage(norm_, { packageType = 'small', plan = null, 
     if (missing.some(q => READS_ROWS.test(q.question))) issues.unshift(ROWS_TO_CHART_HINT)
   }
   issues.push(...pictureOptionIssues(layout, spec))
+  issues.push(...averageIssues(layout, spec, questions))
   // A concept the set's grade is not taught yet (11-29: even/odd in a K set).
   if (plan?.gradeLevel) {
     const texts = [page?.title, norm_.title, ...(spec.categories ?? []), ...(spec.items ?? []).map(it => it.word), ...(spec.wordBank ?? []),
@@ -1878,13 +1880,25 @@ export function applyHybridCorrections(pageNum, content, corrections, opts = {})
     const sp = next.spec
     const r = item.ref
     let ok = true
+    let bankEdit = ''
     switch (next.layout) {
       case 'questions': case 'chart':
         next.questions[r.i] = { ...next.questions[r.i], ...(rewrite ? { question: rewrite } : {}), answer: answer || next.questions[r.i].answer }; break
-      case 'fill_blank':
-        ok = sp.wordBank.some(w => norm(w) === norm(answer))
-        if (ok) next.questions[r.i] = { ...next.questions[r.i], answer: sp.wordBank.find(w => norm(w) === norm(answer)) }
+      case 'fill_blank': {
+        const hit = sp.wordBank.find(w => norm(w) === norm(answer))
+        if (hit) { next.questions[r.i] = { ...next.questions[r.i], answer: hit }; break }
+        // A verified answer the bank lacks (avg 17.5 → "18" vs bank 12,13,20,25): edit the bank
+        // rather than ship the wrong answer. The wrong word's entry is swapped for the correct
+        // one unless another blank still needs it, then the correct word is added instead.
+        // Keeping "answer ∈ bank" for every blank is what validateHybridPage checks next.
+        const oldAnswer = next.questions[r.i].answer
+        const usedElsewhere = next.questions.some((q, k) => k !== r.i && norm(q.answer) === norm(oldAnswer))
+        const bank = usedElsewhere ? [...sp.wordBank, answer] : sp.wordBank.map(w => (norm(w) === norm(oldAnswer) ? answer : w))
+        sp.wordBank = dedupeBy(bank, norm).sort((a, b) => a.localeCompare(b))
+        next.questions[r.i] = { ...next.questions[r.i], answer }
+        bankEdit = usedElsewhere ? `"${answer}" added to the word bank (the old answer is still used by another blank)` : `word bank entry "${oldAnswer}" replaced by "${answer}"`
         break
+      }
       case 'multiple_choice': {
         const q = sp.questions[r.i]
         const i = mcAnswerIndex({ options: q.options, answer: answer.replace(/^\(?([A-Da-d])[).:]?(\s+.*)?$/, '$1') })
@@ -1925,6 +1939,7 @@ export function applyHybridCorrections(pageNum, content, corrections, opts = {})
     }
     if (!['questions', 'fill_blank', 'chart'].includes(next.layout)) next.questions = layoutAnswerKey(next.layout, sp)
     c = next
+    if (bankEdit) addReviewNote('answer_corrected', `p${pageNum} item ${item.num}: the correction was not in the word bank, so the ${bankEdit} — check the page`)
     if (rewrite) addReviewNote('question_rewritten', `p${pageNum} item ${item.num}: "${item.question}" → "${rewrite}" (answer: ${answer || item.answer})`)
     else addReviewNote('answer_corrected', `p${pageNum} item ${item.num} "${item.question}": ${item.answer} → ${answer}`)
     console.log(`  p${pageNum} item ${item.num}: "${item.answer}" → "${answer}" (${fix.reason})`)
