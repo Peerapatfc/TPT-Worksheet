@@ -205,7 +205,7 @@ describe('group 3 — FLUX subjects never invite writing', () => {
   })
 
   it('a Groq illustrationSubject with writing objects is cleaned (run page 8)', () => {
-    expect(pageIllustrationSubject(plan, { content: { title: 'x', illustrationSubject: 'a ruler and a pencil drawing lines' } })).toBe('a pencil drawing lines')
+    expect(pageIllustrationSubject({ ...plan, setTitle: 'Pencil Lines' }, { content: { title: 'x', illustrationSubject: 'a ruler and a pencil drawing lines' } })).toBe('a pencil drawing lines')
     expect(pageIllustrationSubject(plan, { content: { title: 'x', illustrationSubject: 'pizza cut into different slices' } })).toBe('pizza cut into different slices')
   })
 

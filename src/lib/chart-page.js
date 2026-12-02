@@ -7,6 +7,9 @@ import { PAGE_W, pageSvg, text, wrapText, escapeXml, safeColor, FONT } from './s
 
 export const CHART_TYPES = ['pictograph', 'bar', 'table']
 export const CHART_ICONS = ['circle', 'star', 'square', 'heart', 'triangle']
+// Icons the pictograph can draw: the model-selectable ones plus 'snowflake', set by
+// fitChartIcon when the page's wording names snowflakes (not offered to the model).
+export const DRAWABLE_ICONS = [...CHART_ICONS, 'snowflake']
 export const CHART_LIMITS = {
   pictograph: { maxCategories: 6, maxValue: 12 },
   bar: { maxCategories: 6, maxValue: 20 },
@@ -68,6 +71,22 @@ export function iconSvg(shape, cx, cy, r, color) {
       })
       return `<polygon points="${pts.join(' ')}" ${attrs}/>`
     }
+    case 'snowflake': {
+      // Six spokes, each with a small V branch (stroked, so it stays light and simple).
+      let d = ''
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3
+        const [ux, uy] = [Math.cos(a), Math.sin(a)]
+        const [bx, by] = [cx + ux * r * 0.55, cy + uy * r * 0.55]
+        d += `M ${cx} ${cy} L ${(cx + ux * r).toFixed(1)} ${(cy + uy * r).toFixed(1)}`
+        for (const s of [-1, 1]) {
+          const b = a + s * 0.75
+          d += ` M ${bx.toFixed(1)} ${by.toFixed(1)} L ${(bx + Math.cos(b) * r * 0.35).toFixed(1)} ${(by + Math.sin(b) * r * 0.35).toFixed(1)}`
+        }
+        d += ' '
+      }
+      return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${(r * 0.22).toFixed(1)}" stroke-linecap="round" class="chart-icon"/>`
+    }
     case 'heart':
       return `<path d="M ${cx} ${cy + r * 0.85} C ${cx - r * 1.3} ${cy - r * 0.1}, ${cx - r * 0.6} ${cy - r * 1.05}, ${cx} ${cy - r * 0.35} C ${cx + r * 0.6} ${cy - r * 1.05}, ${cx + r * 1.3} ${cy - r * 0.1}, ${cx} ${cy + r * 0.85} Z" ${attrs}/>`
     default:
@@ -92,7 +111,7 @@ const LABEL_COLOR = '#222'
 const GRID = '#cfcfcf'
 
 function pictograph(chart, color, x0, y0, x1, y1) {
-  const icon = CHART_ICONS.includes(chart.icon) ? chart.icon : 'circle'
+  const icon = DRAWABLE_ICONS.includes(chart.icon) ? chart.icon : 'circle'
   const n = chart.categories.length
   const keyH = 56
   const rowH = Math.min(92, (y1 - y0 - keyH) / n)
@@ -258,4 +277,54 @@ export function chartPageSvg(plan, page) {
   }).join('')
 
   return pageSvg(plan, `Page ${page.pageNum} of ${plan.pageCount}`, body)
+}
+
+// ---- wording that must match what is drawn ---------------------------------
+
+const TYPE_WORD = { pictograph: 'Pictograph', bar: 'Bar Graph', table: 'Table' }
+const TYPE_OF_WORD = [
+  [/\b(?:picture ?graph|pictograph|picture chart)\b/gi, 'pictograph'],
+  [/\b(?:bar ?graph|bar ?chart)\b/gi, 'bar'],
+  [/\b(?:data table|tally (?:chart|table)|frequency table|table)\b/gi, 'table'],
+]
+
+/** The text with chart-type words ("Bar Graph") replaced by the type actually drawn. Pure. */
+export function fitChartTypeWords(text, type) {
+  const want = TYPE_WORD[type]
+  if (!want || !text) return text
+  let t = String(text)
+  for (const [re, kind] of TYPE_OF_WORD) if (kind !== type) t = t.replace(re, want)
+  // A bare "Graph"/"Chart" over a table is wrong; over a pictograph/bar it is fine.
+  if (type === 'table') t = t.replace(/\b(?:graph|chart)\b/gi, want)
+  return t.replace(/\b(Table|Bar Graph|Pictograph)(\s+\1)+\b/gi, '$1')
+}
+
+const ICON_NOUNS = { snowflake: 'snowflake', star: 'star', heart: 'heart', circle: 'circle', dot: 'circle', square: 'square', triangle: 'triangle' }
+const ICON_WORDING = /\b([a-z]+?)(s?)\s+icons?\b|\beach\s+([a-z]+)\s*=/gi
+
+/**
+ * Make a pictograph's wording agree with its icon. A noun the title/unit/questions
+ * name that we can draw ("snowflake icons") switches the icon; any other mismatched
+ * noun ("acorn icons") is rewritten to the drawn icon. Returns { chart, questions, changed }. Pure.
+ */
+export function fitChartIcon(chart, questions = []) {
+  if (chart?.type !== 'pictograph') return { chart, questions, changed: false }
+  const texts = [chart.title, chart.unit, ...questions.map(q => q.question)].map(v => String(v ?? ''))
+  let icon = DRAWABLE_ICONS.includes(chart.icon) ? chart.icon : 'circle'
+  for (const tx of texts) {
+    for (const m of tx.matchAll(ICON_WORDING)) {
+      const noun = ICON_NOUNS[String(m[1] ?? m[3]).toLowerCase()]
+      if (noun && noun !== icon) { icon = noun; break }
+    }
+    if (icon !== chart.icon) break
+  }
+  const fix = (tx) => (tx == null ? tx : String(tx).replace(ICON_WORDING, (all, a, pl, b) => {
+    const w = String(a ?? b)
+    if (ICON_NOUNS[w.toLowerCase()] === icon) return all
+    return b ? all.replace(b, icon) : `${icon}${pl} icon${/icons/i.test(all) ? 's' : ''}`
+  }))
+  const next = { ...chart, icon, ...(chart.title ? { title: fix(chart.title) } : {}), ...(chart.unit ? { unit: fix(chart.unit) } : {}) }
+  const qs = questions.map(q => ({ ...q, question: fix(q.question) }))
+  const changed = icon !== chart.icon || next.title !== chart.title || next.unit !== chart.unit || qs.some((q, i) => q.question !== questions[i].question)
+  return { chart: next, questions: qs, changed }
 }

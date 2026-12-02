@@ -156,3 +156,106 @@ describe('sorting: categories normalized, leftovers dropped, precise hint', () =
     expect(issues[0]).toMatch(/Bad: \{"word": "The wind whispered.*\(a sentence, not 1–3 words.*\{"word": "the leaves danced", "category": "Personification"\} \(category not in the list\)$/)
   })
 })
+
+// ── Live snowflake set (run 46813592587): undrawn references, off-theme art, title/chart mismatch ──
+import { rewriteUndrawnRef, repairUndrawnRefs, fitPageTitle, hybridPageContent } from '../src/steps/hybrid-content.js'
+import { pageIllustrationSubject, setThemeSubject, buildPageIllustrationPrompt } from '../src/lib/illustrations.js'
+import { fitChartIcon, fitChartTypeWords, iconSvg } from '../src/lib/chart-page.js'
+
+const snowPlan = { setTitle: 'Snowflake Symmetry and Shapes Worksheets', gradeLevel: 'Grade 4', subject: 'Math', packageType: 'small', themeColor: '#1B4F8A', pageCount: 12 }
+const snowQs = [
+  'A regular hexagon is drawn. How many lines of symmetry does it have?',
+  'A right triangle (no equal sides) is shown. How many lines of symmetry does it have?',
+  'A regular octagon is displayed. How many lines of symmetry does it have?',
+  'A kite shape (two pairs of equal adjacent sides) is drawn. How many lines of symmetry does it have?',
+  'A circle is shown. How many lines of symmetry does it have?',
+]
+
+describe('questions about a picture that is not drawn (snowflake p7)', () => {
+  it('rewrites the simple "A <shape> is drawn. … does it have?" lead in code', () => {
+    expect(rewriteUndrawnRef(snowQs[0])).toBe('How many lines of symmetry does a regular hexagon have?')
+    expect(rewriteUndrawnRef(snowQs[1])).toBe('How many lines of symmetry does a right triangle (no equal sides) have?')
+    expect(rewriteUndrawnRef(snowQs[4])).toBe('How many lines of symmetry does a circle have?')
+    // Not trivially safe → left for validation to reject.
+    expect(rewriteUndrawnRef('A shape is drawn. Name it.')).toBeNull()
+    expect(rewriteUndrawnRef('The figure is shown. How many sides does it have?')).toBeNull()
+  })
+
+  it('normalizeHybridPage repairs the page and records it; the page then validates', () => {
+    const raw = { layout: 'questions', questions: snowQs.map((question, i) => ({ num: i + 1, question, answer: '6' })) }
+    const n = normalizeHybridPage(raw)
+    expect(n.questions[0].question).toBe('How many lines of symmetry does a regular hexagon have?')
+    expect(n.repairs.join(' ')).toMatch(/rewrote 5 question/)
+    expect(validateHybridPage(n, { packageType: 'small', plan: snowPlan, page: { pageNum: 7, title: 'Lines of Symmetry' } })).toEqual([])
+  })
+
+  it('rejects an unrewritable reference on every layout that draws nothing, with the words-only hint', () => {
+    const q = (question) => ({ num: 1, question, answer: 'x' })
+    const qs = ['Look at the shapes. Which has 4 sides?', 'A shape is drawn. Name it.', 'What is 2+2?', 'What is 3+3?'].map((question, i) => ({ ...q(question), num: i + 1 }))
+    const issues = validateHybridPage(normalizeHybridPage({ layout: 'questions', questions: qs }), opts())
+    expect(issues[0]).toMatch(/^nothing is drawn on this page/)
+    expect(issues.filter(i => /depends on the picture/.test(i))).toHaveLength(2)
+    const mc = normalizeHybridPage({ layout: 'multiple_choice', questions: ['A square is shown. Which name fits?', 'b', 'c'].map((question, i) => ({ num: i + 1, question, options: ['x', 'y'], answer: 'A' })) })
+    expect(validateHybridPage(mc, opts()).some(i => /depends on the picture/.test(i))).toBe(true)
+  })
+
+  it('shapes layout items (drawn by code) and chart questions are not rejected', () => {
+    const shapes = normalizeHybridPage({ layout: 'shapes', items: [1, 2, 3, 4].map(() => ({ kind: 'polygon', shape: 'hexagon', ask: 'sides' })) })
+    expect(validateHybridPage(shapes, { packageType: 'small' }).some(i => /depends on the picture|nothing is drawn/.test(i))).toBe(false)
+    expect(repairUndrawnRefs(shapes)).toBe(shapes)
+    const chart = normalizeHybridPage({ layout: 'chart', chart: { type: 'bar', categories: [{ label: 'A', value: 3 }, { label: 'B', value: 5 }] }, questions: ['How many are shown for A?', 'b', 'c', 'd'].map((question, i) => ({ num: i + 1, question, answer: '3' })) })
+    expect(validateHybridPage(chart, { packageType: 'small' }).some(i => /depends on the picture/.test(i))).toBe(false)
+  })
+})
+
+describe('page illustrations are anchored to the set theme (snowflake pp 4,5,7,8,12)', () => {
+  const offTheme = ['a bear and child at a table', 'fruit and gems', 'happy faces with clocks', 'a chalkboard with animals', 'a squirrel holding an acorn']
+  it('never uses animals/people from page words; theme word present; deterministic by page', () => {
+    for (const pageNum of [4, 5, 7, 8, 12]) {
+      for (const subj of offTheme) {
+        const s = pageIllustrationSubject(snowPlan, { pageNum, content: { title: 'Symmetry Questions', illustrationSubject: subj } })
+        expect(s).toMatch(/snowflake/)
+        expect(s).not.toMatch(/bear|child|face|animal|squirrel|people|kid|fruit|gem|clock/i)
+        expect(pageIllustrationSubject(snowPlan, { pageNum, content: { title: 'Symmetry Questions', illustrationSubject: subj } })).toBe(s)
+      }
+      expect(buildPageIllustrationPrompt(pageIllustrationSubject(snowPlan, { pageNum }))).toMatch(/snowflake/)
+    }
+    // Varies across pages, but only a few distinct prompts per run (the cache stays effective).
+    const set = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(pageNum => pageIllustrationSubject(snowPlan, { pageNum })))
+    expect(set.size).toBeGreaterThan(1)
+    expect(set.size).toBeLessThanOrEqual(4)
+  })
+  it('keeps an on-theme page subject; abstract maths sets keep topic objects; a season alone is no theme', () => {
+    expect(pageIllustrationSubject(snowPlan, { pageNum: 3, content: { title: 'x', illustrationSubject: 'a snowflake and mittens' } })).toBe('a snowflake and mittens')
+    expect(setThemeSubject({ setTitle: 'Fraction Equivalence Worksheets' }).variants[0]).toMatch(/pizza/)
+    expect(setThemeSubject({ setTitle: 'Autumn Math Adventures' })).toBeNull()
+  })
+})
+
+describe('chart title and wording match what is drawn (snowflake p9, p10)', () => {
+  const table = { type: 'table', title: 'High Temperatures for the Week', categories: [{ label: 'Monday', value: 30 }, { label: 'Tuesday', value: 35 }] }
+  it('a bar-graph title over a table says Table', () => {
+    expect(fitPageTitle('Temperature Bar Graph', 'chart', { chart: table })).toBe('Temperature Table')
+    expect(fitPageTitle('Snowfall Pictograph', 'chart', { chart: { type: 'pictograph' } })).toBe('Snowfall Pictograph')
+    expect(fitPageTitle('Snowfall Graph', 'chart', { chart: { type: 'bar' } })).toBe('Snowfall Graph')
+    expect(fitChartTypeWords('Bar Graph of Highs', 'table')).toBe('Table of Highs')
+    const n = { layout: 'chart', spec: { chart: { ...table, title: 'Temperature Bar Graph' } }, questions: [{ num: 1, question: 'Which day was warmest?', answer: 'Tuesday' }] }
+    const c = hybridPageContent({ title: 'Temperature Bar Graph' }, n)
+    expect(c.title).toBe('Temperature Table')
+    expect(c.chart.title).toBe('Temperature Table')
+  })
+  it('snowflake wording over star icons switches to a snowflake icon; unknown nouns are rewritten to the icon', () => {
+    const chart = { type: 'pictograph', icon: 'star', title: 'Daily Snowfall (snowflake icons)', categories: [{ label: 'Monday', value: 3 }, { label: 'Tuesday', value: 5 }] }
+    const qs = [{ num: 1, question: 'How many snowflake icons were recorded for Tuesday?', answer: '5' }]
+    const r = fitChartIcon(chart, qs)
+    expect(r.chart.icon).toBe('snowflake')
+    expect(r.changed).toBe(true)
+    expect(r.questions[0].question).toBe(qs[0].question)
+    expect(iconSvg('snowflake', 50, 50, 20, '#123456')).toMatch(/^<path .*class="chart-icon"/)
+    const mixed = fitChartIcon({ ...chart, icon: 'heart', title: 'Acorns (acorn icons)' }, [{ num: 1, question: 'How many acorn icons?', answer: '1' }])
+    expect(mixed.chart.icon).toBe('heart')
+    expect(mixed.chart.title).toBe('Acorns (heart icons)')
+    expect(mixed.questions[0].question).toBe('How many heart icons?')
+    expect(fitChartIcon({ ...chart, type: 'bar' }, qs).changed).toBe(false)
+  })
+})
