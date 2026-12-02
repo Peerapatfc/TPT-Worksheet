@@ -275,13 +275,14 @@ describe('routing + rendering hybrid content end to end (FLUX stubbed)', () => {
 
   it('renders a matching page with the content\'s illustration subject and an answer key from the spec', async () => {
     const m = withContent(raw.matching, page(2, 'plant-words', 'Match words'))
-    expect(pageIllustrationSubject(plan, m)).toBe('a sprouting bean seed')
+    // Anchored to the set theme (Spring Plant Life Cycle); the off-theme own subject is not used.
+    expect(pageIllustrationSubject(plan, m)).toBe('a pair of spring plants')
     const get = vi.fn(async () => stubIllustration())
     const legacy = vi.fn()
     const out = await generateWorksheetPage(plan, m, { env, illustrations: { get }, legacy })
     expect(legacy).not.toHaveBeenCalled()
     expect(out.buffer.subarray(1, 4).toString()).toBe('PNG')
-    expect(get.mock.calls[0][0]).toContain('a sprouting bean seed')
+    expect(get.mock.calls[0][0]).toContain('a pair of spring plants')
     const keySvg = answerKeySvg({ ...plan, pages: [m] }, { pageNum: 9, type: 'answer_key', sourcePageNums: [2] })
     for (const q of m.content.questions) expect(keySvg).toContain(q.answer.replace(/&/g, '&amp;').slice(0, 20))
   })

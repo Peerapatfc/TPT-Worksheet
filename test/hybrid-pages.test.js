@@ -81,7 +81,7 @@ describe('page illustration prompt', () => {
 
   it('falls back to topic words from the page and set titles, never worksheet/maths words', () => {
     const s = pageIllustrationSubject({ ...plan, setTitle: 'Autumn Leaf Geometry Worksheets' }, { ...plain, content: { ...plain.content, title: 'Leaf Fractions Practice' } })
-    expect(s).toBe('leaf autumn geometry themed objects')
+    expect(s).toBe('a pair of autumn leaves')
     expect(pageIllustrationSubject({ setTitle: 'CVC Word Families', subject: 'ELA' }, { content: { title: 'Fill in the Missing CVC Word' } })).toBe('cheerful ela classroom objects')
   })
 

@@ -24,28 +24,60 @@ const clean = (s) => String(s ?? '').replace(/[^\p{L}\p{N}\s'’-]/gu, ' ').repl
 const capWords = (s, n) => s.split(/\s+/).filter(Boolean).slice(0, n).join(' ')
 const topicWords = (s) => clean(String(s ?? '').replace(GENERIC, ' ')).replace(/\b\d+\b/g, '').replace(/\s+/g, ' ').trim()
 
+// Title words that name a topic, not a thing to draw (symmetry, patterns, …).
+const ABSTRACT = /\b(?:symmetr\w*|patterns?|sequences?|rounding|estimat\w*|operations?|facts?|strateg\w*|daily|weekly|bundle|edition|combined|mixed|real|life|cycles?|properties|concepts?|vocabulary)\b/gi
+const MODIFIER = /^(?:spring|summer|autumn|fall|winter|holiday|seasonal|back|first|new|happy|fun|super|great)$/i
+const stem = (w) => w.toLowerCase().replace(/ves$/, 'f').replace(/ies$/, 'y').replace(/(?<!s)s$/, '')
+const pluralOf = (w) => (/s$/i.test(w) ? w : /(?:[^f]f|fe)$/i.test(w) ? w.replace(/fe?$/i, 'ves') : /[^aeiou]y$/i.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`)
+const singularOf = (w) => (/[^aeiou]ves$/i.test(w) ? `${w.slice(0, -3)}f` : /[^aeiou]ies$/i.test(w) ? `${w.slice(0, -3)}y` : /[^s]s$/i.test(w) ? w.slice(0, -1) : w)
+
 /**
- * Short concrete subject for a page's spot illustration (≤ 10 words). Order:
- * 0) the hybrid content's own illustrationSubject, when present,
- * 1) the decoration the page imagePrompt asks for ("decorated with acorns and a squirrel"),
+ * The SET's concrete theme, the same subject for every page: the concrete words of
+ * the set title ("Snowflake Symmetry and Shapes" → snowflake) or, for abstract
+ * maths topics, topicObjects (fractions → pizza). Pure — exported for unit testing.
+ * @returns {{ words: string[], variants: string[] } | null}
+ */
+export function setThemeSubject(plan) {
+  const title = clean(textFreeSubject(topicWords(plan?.setTitle)))
+  const all = title.replace(ABSTRACT, ' ').split(/\s+/).filter(w => w.length > 2 && !topicObjects(w) && !/^(?:grade|set|day|week)$/i.test(w)).slice(0, 3)
+  // "Autumn Math Adventures" names no thing to draw: a season alone is not a theme.
+  if (all.length && all.every(w => MODIFIER.test(w))) return null
+  const words = all
+  if (words.length) {
+    const last = words.at(-1)
+    const head = words.slice(0, -1).join(' ')
+    const one = [head, singularOf(last)].filter(Boolean).join(' ').toLowerCase()
+    const many = [head, pluralOf(singularOf(last))].filter(Boolean).join(' ').toLowerCase()
+    return { words: words.map(stem), variants: [`a single ${one}`, `three ${many}`, `a pair of ${many}`, `${many} of different sizes`] }
+  }
+  const objects = topicObjects(plan?.setTitle, plan?.subject)
+  if (!objects) return null
+  return { words: objects.toLowerCase().split(/[^a-z]+/).filter(w => w.length > 3).map(stem), variants: [objects] }
+}
+
+/**
+ * Short concrete subject for a page's spot illustration (≤ 10 words), anchored to
+ * the set's theme so pages never drift to unrelated animals or people:
+ * 0) the page's own illustrationSubject / imagePrompt decoration, only when it names
+ *    a word of the set theme,
+ * 1) a theme variant picked by page number (deterministic; few distinct prompts),
  * 2) topic words left in the page + set titles ("autumn leaf"),
  * 3) the set subject, or a generic school scene. Pure — exported for unit testing.
  */
 export function pageIllustrationSubject(plan, page) {
-  // Hybrid content names its own decorative subject (illustrationSubject).
-  // Every source goes through textFreeSubject: FLUX writes on boards, signs, books…
+  const theme = setThemeSubject(plan)
+  const onTheme = (s) => !theme || s.toLowerCase().split(/[^a-z]+/).some(w => theme.words.includes(stem(w)))
   const own = clean(textFreeSubject(stripPrintedText(page?.content?.illustrationSubject ?? '')))
-  if (/[a-z]{3}/i.test(own)) return capWords(own, MAX_SUBJECT_WORDS)
+  if (/[a-z]{3}/i.test(own) && onTheme(own)) return capWords(own, MAX_SUBJECT_WORDS)
   const m = String(page?.imagePrompt ?? '').match(DECOR_PHRASE)
   if (m) {
     const s = clean(textFreeSubject(stripPrintedText(m[1].replace(CUT_AT, ''))))
-    if (/[a-z]{3}/i.test(s)) return capWords(s, MAX_SUBJECT_WORDS)
+    if (/[a-z]{3}/i.test(s) && onTheme(s)) return capWords(s, MAX_SUBJECT_WORDS)
   }
+  if (theme) return theme.variants[Math.abs(Number(page?.pageNum) || 0) % theme.variants.length]
   const title = page?.content?.title || page?.title || ''
   const words = [...new Set(clean(textFreeSubject(`${topicWords(title)} ${topicWords(plan?.setTitle)}`)).toLowerCase().split(/\s+/).filter(w => w.length > 2))]
   if (words.length) return `${capWords(words.join(' '), 6)} themed objects`
-  // Only abstract words ("Equivalent Fraction Matching"): concrete objects for the
-  // topic, not "equivalent themed objects" (FLUX drew random animals and an "=").
   const objects = topicObjects(title, plan?.setTitle, plan?.subject)
   if (objects) return objects
   const subj = topicWords(plan?.subject)

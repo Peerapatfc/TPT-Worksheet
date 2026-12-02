@@ -70,7 +70,7 @@ function makePlan() {
       // Overflow: far too much text for any regular layout.
       { pageNum: 6, type: 'worksheet', filename: 'why-seasons', imagePrompt: '', content: { layout: 'questions', spec: {}, title: 'Why Seasons?', questions: qs(14, n => ({ num: n, question: long(3), answer: longAnswer })) } },
       // FLUX fails for this page's illustration.
-      { pageNum: 7, type: 'worksheet', filename: 'acorns', imagePrompt: '', content: { layout: 'questions', spec: {}, title: 'Acorns', illustrationSubject: 'FAILME acorn', questions: qs(4, n => ({ num: n, question: `Sam has ${n} acorns and finds 2 more. How many now?`, answer: String(n + 2) })) } },
+      { pageNum: 7, type: 'worksheet', filename: 'acorns', imagePrompt: '', content: { layout: 'questions', spec: {}, title: 'Acorns', illustrationSubject: 'FAILME autumn leaf', questions: qs(4, n => ({ num: n, question: `Sam has ${n} acorns and finds 2 more. How many now?`, answer: String(n + 2) })) } },
       { pageNum: 8, type: 'answer_key', filename: 'key-1', sourcePageNums: [2, 3] },
       { pageNum: 9, type: 'answer_key', filename: 'key-2', sourcePageNums: [4, 5] },
       { pageNum: 10, type: 'answer_key', filename: 'key-3', sourcePageNums: [6, 7] },

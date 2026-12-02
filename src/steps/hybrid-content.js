@@ -20,7 +20,7 @@ import { isHybridOnly } from '../config/renderer.js'
 import { validateLayoutSpec, layoutAnswerKey, matchingOrder, LIMITS, POLYGONS, FRACTION_SHAPES, LETTERS, mcAnswerIndex } from '../lib/layout/specs.js'
 import { cleanText, LayoutOverflowError } from '../lib/layout/measure.js'
 import { renderLayout } from '../lib/layout/index.js'
-import { validateChart, repairChart, CHART_TYPES, CHART_ICONS, CHART_LIMITS } from '../lib/chart-page.js'
+import { validateChart, repairChart, fitChartTypeWords, fitChartIcon, CHART_TYPES, CHART_ICONS, CHART_LIMITS } from '../lib/chart-page.js'
 import { shapeSides, misSortedShapes } from '../lib/shape-sides.js'
 import { mapWithConcurrency } from '../lib/concurrency.js'
 import { aboveGradeIssues, gradeGuardLine } from '../lib/grade-guard.js'
@@ -296,6 +296,9 @@ function layoutNoun(layout, spec) {
 /** The page title with claims its layout does not deliver removed (+ the layout's name). Pure. */
 export function fitPageTitle(title, layout, spec = {}) {
   let t = String(title ?? '')
+  // A chart page's title names the chart actually drawn ("Bar Graph" over a table → "Table").
+  const typeFixed = layout === 'chart' ? fitChartTypeWords(t, spec?.chart?.type) : t
+  t = typeFixed
   let changed = false
   for (const [re, ok] of TITLE_CLAIMS) {
     if (ok(layout) || !re.test(t)) continue
@@ -303,7 +306,7 @@ export function fitPageTitle(title, layout, spec = {}) {
     t = t.replace(re, ' ')
     changed = true
   }
-  if (!changed) return title
+  if (!changed) return typeFixed === String(title ?? '') ? title : typeFixed
   t = t.replace(/\s+/g, ' ')
     .replace(/(?:\s*[:&+,/|–—-]\s*|\s+\b(?:and|with|on|using|in|of|for|to|the|a|an)\b\s*)+$/i, '')
     .replace(/^(?:\s*[:&+,/|–—-]\s*|\s*\b(?:and|with|on|using|in|of|for|to)\b\s+)+/i, '')
@@ -543,6 +546,10 @@ const PICTURE_DEPENDENT = [
   /\b(?:look|looking) (?:at|closely at) (?:the|this) (?:picture|image|illustration|drawing)\b/i,
   /\b(?:picture|image|illustration|drawing) (?:shows?|above|below|on (?:the|this) page)\b/i,
   /\b(?:shown|pictured|drawn) (?:above|below|here|in|on)\b/i,
+  // Nothing but the questions is printed: "A regular hexagon is drawn. How many …" (live snowflake set, p7).
+  /\b(?:is|are)\s+(?:drawn|shown|displayed|pictured|illustrated)\b/i,
+  /\b(?:in|on|from) the (?:diagram|figure)\b|\b(?:shape|figure|picture|image|diagram)s? shown\b/i,
+  /\b(?:look|looking) at the (?:shapes?|figures?|diagram|snowflakes?|photo)\b/i,
   /\bhow many\b[^?]*\b(?:do you see|can you (?:see|find|count)|are (?:shown|pictured|drawn)|in the (?:picture|image|illustration))\b/i,
   /\b(?:count|circle|find|spot|point to|locate) the\b[^.?]*\b(?:picture|image|illustration|drawing)\b/i,
   /\b(?:colou?r|paint|shade) (?:the|its|each|every|all(?: the)?) [^.?!]*\b(?:red|orange|yellow|green|blue|purple|violet|pink|brown|black|grey|gray|gold|silver)\b/i,
@@ -560,6 +567,32 @@ const READS_MISSING = [
 ]
 const READS_ROWS = /\b(?:row|column|group|graph|chart|data)\b/i
 const ROWS_TO_CHART_HINT = 'these questions count rows/groups of objects that a questions page never draws — return this page as layout "chart" instead: a pictograph whose categories are the rows (e.g. "chart": {"type": "pictograph", "icon": "circle", "categories": [{"label": "Row 1", "value": 7}, {"label": "Row 2", "value": 9}]}) with the same questions, each naming its row ("How many are in Row 1?")'
+const UNDRAWN_HINT = "nothing is drawn on this page — describe the shape or thing in words (e.g. 'How many lines of symmetry does a regular hexagon have?'), never say it is drawn/shown/pictured"
+// "A <thing> is drawn. How many … does it have?" → "How many … does a <thing> have?"
+const UNDRAWN_LEAD = /^(an?)\s+([^.?!:]+?)\s+(?:is|are)\s+(?:drawn|shown|displayed|pictured|illustrated)(?:\s+(?:below|above|here))?[.:,]\s+([^]*\?)$/i
+/** The question without its "A … is drawn." lead, or null when that is not trivially safe. Pure — exported for unit testing. */
+export function rewriteUndrawnRef(question) {
+  const m = String(question ?? '').trim().match(UNDRAWN_LEAD)
+  if (!m) return null
+  const [, art, np, rest] = m
+  if (isPictureDependent(rest) || (rest.match(/\b(?:does|do|did|can) it\b/gi) ?? []).length !== 1) return null
+  const out = rest.replace(/\b(does|do|did|can) it\b/i, `$1 ${art.toLowerCase()} ${np.trim()}`)
+  return out[0].toUpperCase() + out.slice(1)
+}
+
+/**
+ * A normalized page with picture-referring question leads rewritten in code
+ * (questions, fill_blank, multiple_choice, table_fill). Returns n unchanged when none apply. Pure.
+ */
+export function repairUndrawnRefs(n) {
+  let count = 0
+  const fix = (qs) => (qs ?? []).map(q => { const r = rewriteUndrawnRef(q.question); if (!r) return q; count++; return { ...q, question: r } })
+  let out = n
+  if (n.layout === 'questions' || n.layout === 'fill_blank') out = { ...n, questions: fix(n.questions) }
+  else if ((n.layout === 'multiple_choice' || n.layout === 'table_fill') && n.spec?.questions) out = { ...n, spec: { ...n.spec, questions: fix(n.spec.questions) } }
+  return count ? { ...out, repairs: [...(n.repairs ?? []), `rewrote ${count} question(s) that said a shape/picture "is drawn/shown" (nothing is drawn on this page)`] } : n
+}
+
 /** True if a question reads something a questions page does not print. Pure — exported for unit testing. */
 export const readsOtherPageContent = (q) => READS_MISSING.some(re => re.test(String(q ?? '')))
 
@@ -913,6 +946,10 @@ const parseCell = (c) => {
  * answer). Pure — exported for unit testing.
  */
 export function normalizeHybridPage(raw) {
+  return repairUndrawnRefs(normalizeHybridPageRaw(raw))
+}
+
+function normalizeHybridPageRaw(raw) {
   const repairs = []
   const layout = HYBRID_LAYOUTS.includes(raw?.layout) ? raw.layout : null
   if (layout && raw?.layoutInferred) repairs.push(`layout missing or unknown in the answer — inferred ${layout} from its fields`)
@@ -1148,7 +1185,7 @@ export function validateHybridPage(norm_, { packageType = 'small', plan = null, 
     const dependent = layout === 'activity_art' ? artTextDependent : isPictureDependent
     const pic = studentTexts(layout, spec, asked).filter(([, t]) => dependent(t)).map(([label, t]) => `${label} depends on the picture: "${t.slice(0, 80)}"`)
     if (pic.length && layout === 'activity_art') issues.unshift(ART_HINT, ...pic)
-    else issues.push(...pic)
+    else if (pic.length) issues.unshift(UNDRAWN_HINT, ...pic)
   }
   if (!issues.length && plan && page && layout !== 'chart') {
     try {
@@ -1176,7 +1213,12 @@ export function hybridPageContent(raw, n) {
   const subj = s(raw.illustrationSubject)
   const illustrationSubject = subj && !PRINTED_SUBJECT.test(subj) ? subj : undefined
   const base = { title, layout: n.layout, ...(illustrationSubject ? { illustrationSubject } : {}) }
-  if (n.layout === 'chart') return { ...base, chart: n.spec.chart, questions: n.questions }
+  if (n.layout === 'chart') {
+    // Printed words must match the drawn chart: type words in the titles, icon nouns.
+    const typed = { ...n.spec.chart, ...(n.spec.chart.title ? { title: fitChartTypeWords(n.spec.chart.title, n.spec.chart.type) } : {}) }
+    const fit = fitChartIcon(typed, n.questions ?? [])
+    return { ...base, chart: fit.chart, questions: fit.questions }
+  }
   if (n.layout === 'questions') return { ...base, spec: {}, questions: n.questions }
   if (n.layout === 'fill_blank') return { ...base, spec: n.spec, questions: n.questions }
   return { ...base, spec: n.spec, questions: layoutAnswerKey(n.layout, n.spec) }
