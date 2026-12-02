@@ -114,6 +114,7 @@ export function hybridOnlyAttempts(plan, page, route = {}) {
 
   // Plain Q&A → questions layout (dropping questions that need the picture).
   const qs = content.questions ?? []
+  let blocked = null
   if (qs.length && route.layout !== 'questions') {
     const structured = content.layout && content.layout !== 'questions' && content.layout !== 'fill_blank'
     const { keep, dropped } = splitDependentQuestions(content)
@@ -125,11 +126,13 @@ export function hybridOnlyAttempts(plan, page, route = {}) {
       questions = renumber(keep)
       note = `${tag}: dropped ${dropped.length} question(s) that needed the picture (${dropped.map(q => `#${q.num}`).join(', ')}); ${keep.length} kept, renumbered, answer key matches`
     } else {
-      note = `${tag}: ${dropped.length} of ${qs.length} questions refer to a picture/page content that hybrid-only does not draw (${dropped.map(q => `#${q.num}`).join(', ')}) — printed anyway; fix or replace them`
+      // Fewer than MIN_KEEP would remain: never print questions about a picture the
+      // page does not draw — fall through to the next rung (colouring page).
+      blocked = `${dropped.length} of ${qs.length} questions refer to a picture/page content that hybrid-only does not draw (${dropped.map(q => `#${q.num}`).join(', ')}) and fewer than ${MIN_KEEP} would remain`
     }
     // Structured layouts' content.questions are answer-key rows (they read the drawn
     // spec), so printing them as questions is only safe when none needs the page.
-    if (!structured || !dropped.length) {
+    if (!blocked && (!structured || !dropped.length)) {
       const asQuestions = { ...content, layout: 'questions', spec: {}, questions, imageSpec: '' }
       const c = classifyHybridLayout({ ...page, content: asQuestions })
       const layout = c.layout && c.layout !== 'multiple_choice' && c.layout !== route.layout ? c.layout : 'questions'
@@ -140,7 +143,7 @@ export function hybridOnlyAttempts(plan, page, route = {}) {
       })
     }
   }
-  if (!attempts.length) attempts.push(colouringAttempt(plan, page, qs.length ? 'no layout could print its questions' : 'no questions'))
+  if (!attempts.length) attempts.push(colouringAttempt(plan, page, blocked ?? (qs.length ? 'no layout could print its questions' : 'no questions')))
   return attempts
 }
 

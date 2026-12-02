@@ -167,14 +167,16 @@ describe('hybrid-only page fallbacks', () => {
     expect(dropped.map(q => q.num)).toEqual([1, 2])
   })
 
-  it('keeps all questions (with a degraded note) when fewer than 4 would remain', async () => {
+  it('never prints picture-dependent questions when fewer than 4 would remain (colouring rung)', async () => {
     const page = { pageNum: 9, type: 'worksheet', filename: 'x', content: { imageSpec: 'Picture of 5 apples', questions: [
       { num: 1, question: 'How many apples are shown in the picture?', answer: '5' },
       { num: 2, question: 'Which fruit grows on an apple tree?', answer: 'apple' },
     ] } }
     const out = await renderHybridOnlyPage(plan, page, { route: 'hybrid', layout: null }, { illustrations: null })
-    expect(out.page.content.questions).toHaveLength(2)
-    expect(reviewNotes().some(n => n.kind === 'degraded' && /printed anyway/.test(n.message))).toBe(true)
+    expect(out.page.content.questions).toEqual([])
+    expect(out.meta.layout).toBe('activity_art')
+    expect(reviewNotes().some(n => n.kind === 'degraded' && /does not draw/.test(n.message) && /colouring page/.test(n.message))).toBe(true)
+    expect(reviewNotes().some(n => /printed anyway/.test(n.message))).toBe(false)
   })
 
   it('structured specs convert to self-contained text forms', () => {

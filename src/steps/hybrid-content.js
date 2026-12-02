@@ -21,6 +21,7 @@ import { validateLayoutSpec, layoutAnswerKey, matchingOrder, LIMITS, POLYGONS, F
 import { cleanText, LayoutOverflowError } from '../lib/layout/measure.js'
 import { renderLayout } from '../lib/layout/index.js'
 import { validateChart, repairChart, CHART_TYPES, CHART_ICONS, CHART_LIMITS } from '../lib/chart-page.js'
+import { shapeSides, misSortedShapes } from '../lib/shape-sides.js'
 import { mapWithConcurrency } from '../lib/concurrency.js'
 import { aboveGradeIssues, gradeGuardLine } from '../lib/grade-guard.js'
 import { isOpenEndedQuestion, noPrintedOptionsIssue, isLayoutQuestion, chunk, recheckWithSplit, recheckConcurrency, RECHECK_PAGES_PER_CALL } from './generate-content.js'
@@ -690,8 +691,13 @@ const NUMBER_IN_ITEM = /\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nin
 export function sortingRuleIssues(spec = {}) {
   const numeric = (spec.categories ?? []).filter(c => NUMERIC_RULE.test(String(c)))
   if (!numeric.length) return []
-  const bare = (spec.items ?? []).filter(it => !NUMBER_IN_ITEM.test(String(it.word ?? '')))
-  if (!bare.length) return []
+  // A shape name already tells its side count ("equilateral triangle" = 3 sides).
+  const bare = (spec.items ?? []).filter(it => !NUMBER_IN_ITEM.test(String(it.word ?? '')) && shapeSides(it.word) === null)
+  if (!bare.length) {
+    const wrong = misSortedShapes(spec)
+    if (wrong?.length) return [`sorting by number of sides but ${wrong.slice(0, 4).map(it => `"${it.word}" (${shapeSides(it.word)} sides) is under "${it.category}"`).join('; ')} — put each shape under the heading that matches its side count`]
+    return []
+  }
   return [`sorting headings compare numbers (${numeric.map(c => `"${c}"`).join(', ')}) but ${bare.slice(0, 3).map(it => `"${it.word}"`).join(', ')}${bare.length > 3 ? ' …' : ''} print no number — nothing on the page tells the student the value: give every item its own value (e.g. "Toy trains: 62") or use headings a student can decide from the item itself`]
 }
 
