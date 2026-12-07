@@ -1,8 +1,8 @@
 name: Daily Worksheet Pipeline
 
 on:
-  schedule:
-    - cron: '0 0 * * *'
+  # Daily scheduling moved to a Claude scheduled task (`npm run plan`, then `npm run render`).
+  # This workflow is now a manual full-pipeline run only.
   workflow_dispatch:
     inputs:
       force:

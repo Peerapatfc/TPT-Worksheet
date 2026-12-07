@@ -1,4 +1,4 @@
-import { openai, groq } from '../llm/clients.js'
+import { openai, groqWithFallback } from '../llm/clients.js'
 import { MODELS } from '../config/constants.js'
 
 /**
@@ -16,7 +16,7 @@ import { MODELS } from '../config/constants.js'
 export function resolveBrainstormProvider(env = process.env, { warn = console.warn } = {}) {
   const raw = (env.BRAINSTORM_PROVIDER ?? '').trim().toLowerCase()
   if (raw === 'groq') {
-    return { provider: 'groq', model: MODELS.brainstormGroq, maxTokens: 16000, label: 'Groq brainstorm', getClient: groq }
+    return { provider: 'groq', model: MODELS.brainstormGroq, maxTokens: 16000, label: 'Groq brainstorm', getClient: groqWithFallback }
   }
   if (raw !== '' && raw !== 'openai') {
     warn(`BRAINSTORM_PROVIDER="${raw}" is not openai|groq — using openai`)

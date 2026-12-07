@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Daily GitHub Actions pipeline that generates printable worksheet SETs for Teachers Pay Teachers (TPT). One set per day, auto-uploaded to Google Drive, notified via Telegram.
+Pipeline that generates printable worksheet SETs for Teachers Pay Teachers (TPT), split in two phases: a daily **plan** (a Claude scheduled task runs `npm run plan` → `plans/*.json`, which a human reviews and edits) and a **render** (`npm run render -- <plan>` draws the images, builds PDFs, uploads to Google Drive, saves history and notifies via Telegram). `npm start` still runs both in one go.
 
 ## Stack
 
@@ -19,7 +19,8 @@ Daily GitHub Actions pipeline that generates printable worksheet SETs for Teache
 | Topic history | Supabase (`@supabase/supabase-js`) |
 | Notifications | Telegram Bot API (native fetch) |
 | Unit tests | vitest (pure-logic suite under `test/`) |
-| CI/CD | GitHub Actions cron `0 0 * * *` (+ `test.yml` on push/PR) |
+| Scheduling | Claude scheduled task `tpt-daily-plan` (daily, runs `npm run plan`); GitHub `daily-worksheets.yml` is manual (`workflow_dispatch`, full pipeline) — its cron was removed. `test.yml` runs on push/PR |
+| Free LLM fallback | Cloudflare Workers AI `@cf/openai/gpt-oss-120b` (OpenAI-compatible endpoint, 10k neurons/day) |
 
 > Model identifiers are centralized in `src/config/constants.js` (`MODELS`).
 
@@ -29,6 +30,9 @@ Daily GitHub Actions pipeline that generates printable worksheet SETs for Teache
 - **Layered module layout** — library code lives under `src/` (`config/`, `llm/`, `lib/`, `steps/`); `scripts/` holds only thin entry points (`pipeline.js`, `test-plan.js`, `create-issue.js`) plus local-only helpers. CI still invokes `node scripts/pipeline.js`, so entry-point paths are stable.
 - **Two LLM providers** — text brainstorm + vision QA run on OpenAI; Q&A content generation + recheck run on **Groq** (`openai/gpt-oss-120b`; `llama-3.3-70b-versatile` was retired 2026-08-16) via the OpenAI-compatible endpoint. Clients are lazy singletons in `src/llm/clients.js` (`openai()`, `groq()`).
 - **Brainstorm provider is switchable** — `BRAINSTORM_PROVIDER=groq` runs brainstorm on Groq `openai/gpt-oss-120b` (free tier, `MODELS.brainstormGroq`) instead of OpenAI gpt-4o; unset/`openai` is the default and unknown values fall back to openai with a warning (`resolveBrainstormProvider`, `src/lib/brainstorm-provider.js`). Same prompt, schema, forced tool call and `validate()` retry loop; Groq gets `max_tokens` 16000 because gpt-oss reasoning tokens count toward it, and retries echo only `role/content/tool_calls` (not Groq's `reasoning` field). Cost is recorded under whichever model ran. Compare `npm run test:plan` (and `npm run eval`) on both providers before switching CI.
+- **Plan / render split** — `runPlan()` (`scripts/plan.js`, `npm run plan`) does market check → brainstorm → Q&A and writes `plans/{date}_{slug}.json` (`{ plan, runDate, packageType }`, gitignored via `*.json`); no image spend, no Drive/Supabase writes, so topic history is only saved by render. `runRender(file)` (`scripts/render.js`) validates every worksheet/activity page still has questions, then runs images → PDFs → Drive → history → Telegram. Users edit the plan file between the two. The scheduled task must run `npm run plan` with the sandbox disabled (DNS is blocked) and `BRAINSTORM_PROVIDER=groq` (free).
+- **Groq daily-quota fallback** — a Groq 429 whose message says per-day/TPD goes straight to Cloudflare Workers AI (`src/llm/fallback.js`, `groqWithFallback()` in `clients.js`) instead of burning 3×60 s retries; per-minute 429s still use `withRetry`. Used by Q&A, recheck and Groq brainstorm, NOT by market-check (its `browser_search` tool is Groq-only). Workers AI ignores a forced `tool_choice` object and honors `'required'` only sometimes, so the fallback sends `response_format: json_schema` built from the tool's parameters and wraps the JSON back into a `tool_calls` entry. Needs `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN`. Groq free tier is 200k tokens/day and market-check alone costs 85–150k, so repeated test runs exhaust it.
+- **Clock pages are drawn by code** — `src/lib/clock-page.js`: Groq returns a structured `clock` (2–6 clocks, hour 1–12, minute 0/15/30/45) for "what time does the clock show?" pages; code draws the faces and hands and **writes the questions and answers itself** (`applyClockQuestions`, run before and after the recheck so it can never rewrite them). Invalid clock → dropped, page falls back to gpt-image-2. Same idea as chart pages; more types (number line, ten frame, fractions) can follow the pattern. Unverified: whether Groq actually picks `clock` on a time-themed set, and `npm run eval` has not been run for this prompt change.
 - **Forced tool call for structured JSON** — `tool_choice: {type:'function', function:{name:'...'}}` reliably forces structured output. The single-shot pattern is wrapped in `src/llm/tool-call.js` (`callTool`); brainstorm keeps a bespoke multi-turn validation-retry loop. Parse with `JSON.parse(toolCall.function.arguments)`.
 - **Shared retry** — `src/llm/with-retry.js` (`withRetry`) retries 429/500/503 with exponential backoff. One implementation, used by every API call site.
 - **gpt-image-2** — DALL-E 3 was retired March 2026. gpt-image-2 does not accept `response_format` param; always returns b64_json.
@@ -65,6 +69,8 @@ Daily GitHub Actions pipeline that generates printable worksheet SETs for Teache
 ```
 scripts/                  entry points only
   pipeline.js             CI entry — imports src/run-pipeline.js
+  plan.js                 schedule entry — plan phase only → plans/*.json
+  render.js               render phase — draws a saved plan file
   test-plan.js            dry-run entry (brainstorm + content)
   create-issue.js         opens a GitHub Issue on pipeline failure
   eval.js                 live regression eval of the validator + Groq recheck (eval/cases.json)
@@ -80,6 +86,7 @@ src/
     with-retry.js         withRetry (429/500/503 backoff)
     tool-call.js          callTool (forced single tool call + JSON parse)
     flux.js               Cloudflare Workers AI FLUX.1 schnell (generateIllustration)
+    fallback.js           Groq daily-quota → Cloudflare Workers AI fallback
   lib/
     slugify.js  source-pages.js  markdown.js  logger.js
     package-type.js       tier routing (pure + env wrapper)
@@ -87,6 +94,7 @@ src/
     svg-templates.js      answer-key page + text marketing slides + hybrid cover (SVG → PNG); shared page frame
     hybrid-cover.js       hybrid cover: FLUX prompt derivation, illustration masking, render
     chart-page.js         code-drawn chart pages: pictograph / bar / table + questions
+    clock-page.js         code-drawn analog clock pages; questions/answers derived from the clocks
     spec-consistency.js   quotesMissingFromSpec — quotes in questions must appear in the imageSpec
     cost-tracker.js       per-step token usage + USD estimate (logged at run end)
     brainstorm-provider.js  BRAINSTORM_PROVIDER → { provider, model, maxTokens, getClient }
@@ -168,6 +176,8 @@ cp .env.example .env   # fill all values
 npm install
 npm test                            # unit tests (no API keys needed)
 npm run test:plan                   # dry-run: brainstorm + content only
+npm run plan                        # plan phase → plans/*.json (what the scheduled task runs)
+npm run render -- plans/<file>.json # draw + publish a (possibly edited) plan
 npm run eval                        # live LLM regression eval (~$0.11; run before changing a prompt)
 node scripts/test-drive-upload.js   # verify Drive auth
 npm start                           # full pipeline run
