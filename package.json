@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "start": "node scripts/pipeline.js",
+    "plan": "node scripts/plan.js",
+    "render": "node scripts/render.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:plan": "node scripts/test-plan.js",
