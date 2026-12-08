@@ -2,6 +2,7 @@ import { google } from 'googleapis'
 import { createHash, randomUUID } from 'crypto'
 import { Readable } from 'stream'
 import { slugify } from '../lib/slugify.js'
+import { buildEtsyListingText } from '../lib/etsy-listing.js'
 
 function getAuth() {
   const auth = new google.auth.OAuth2(
@@ -138,6 +139,13 @@ export async function uploadDrive(plan, pages, combinedPdfBuffer, colorCombinedP
   ].join('\n')
 
   await uploadBuffer(drive, Buffer.from(tptText), 'tpt-listing.txt', 'text/plain', folderId)
+
+  const etsyText = buildEtsyListingText(plan, {
+    worksheetCount: worksheetPages.length,
+    answerKeyCount: answerKeyPages.length,
+    totalQuestions,
+  })
+  await uploadBuffer(drive, Buffer.from(etsyText), 'etsy-listing.txt', 'text/plain', folderId)
 
   const slug = slugify(plan.setTitle, 50)
   const combinedFilename = `${slug}-complete-set.pdf`

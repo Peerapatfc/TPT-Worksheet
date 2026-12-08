@@ -283,5 +283,5 @@ export function buildPrompt(plan, page) {
   }
 
   const baseStyle = BASE_STYLE[page.type] ?? BASE_STYLE.default
-  return `${baseStyle} ${frameStyle(plan.themeColor)} ${typeStyle} Header bar: ${headerInfo}. ${page.imagePrompt}${contentBlock}`.trim()
+  return `${baseStyle} ${frameStyle(plan.themeColor)} ${typeStyle} Header bar: ${headerInfo}. Page description (layout guidance only — never print this description or any instruction as text on the page): ${page.imagePrompt}${contentBlock}`.trim()
 }

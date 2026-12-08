@@ -5,6 +5,8 @@
 //   npm run eval                 # all suites, 3 runs per case
 //   EVAL_RUNS=5 npm run eval     # more runs for a noisier change
 //   npm run eval -- validator    # one suite: validator | recheck
+//   EVAL_CASE=thanksgiving npm run eval -- recheck   # only cases whose label contains the text
+//                                  (Groq's free tier allows 200k tokens/day — a full 5-run eval uses most of it)
 //
 // Cases live in eval/cases.json (fixture images in eval/images, already
 // downscaled to the validator's input size). A case passes when the majority of
@@ -23,6 +25,8 @@ import { costSummary } from '../src/lib/cost-tracker.js'
 const EVAL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'eval')
 const RUNS = Math.max(1, parseInt(process.env.EVAL_RUNS ?? '3', 10) || 3)
 const only = process.argv[2]
+const caseFilter = (process.env.EVAL_CASE ?? '').toLowerCase()
+const wanted = c => !caseFilter || c.label.toLowerCase().includes(caseFilter)
 const cases = JSON.parse(readFileSync(join(EVAL_DIR, 'cases.json'), 'utf8'))
 
 // Silence the steps' own progress logs; keep warnings visible.
@@ -32,7 +36,7 @@ console.log = () => {}
 const results = []
 
 async function runValidator() {
-  for (const c of cases.validator) {
+  for (const c of cases.validator.filter(wanted)) {
     const image = readFileSync(join(EVAL_DIR, c.image))
     const verdicts = []
     let lastIssues = []
@@ -46,7 +50,7 @@ async function runValidator() {
 }
 
 async function runRecheck() {
-  for (const c of cases.recheck) {
+  for (const c of cases.recheck.filter(wanted)) {
     let correctRuns = 0
     let rewrites = 0
     const misses = new Set()
@@ -67,6 +71,12 @@ async function runRecheck() {
         ...(fellBack ? ['recheck call failed — content returned unchecked'] : []),
         ...c.expectNotLayout.filter(k => changed(k) && isLayoutQuestion(after.get(k))).map(k => `${k} became a layout question: "${after.get(k)}"`),
         ...c.expectRewritten.filter(k => !changed(k)).map(k => `${k} kept (should be rewritten)`),
+        // A corrected answer must agree with the label/number the page prints.
+        ...Object.entries(c.expectAnswerContains ?? {}).flatMap(([k, alts]) => {
+          const [pn, qn] = k.split('-').map(Number)
+          const ans = String(out.pages.find(p => p.pageNum === pn)?.questions.find(q => q.num === qn)?.answer ?? '').toLowerCase()
+          return alts.split('|').some(a => ans.includes(a.toLowerCase())) ? [] : [`${k} answer "${ans}" lacks "${alts}"`]
+        }),
         // The picture is drawn from imageSpec, so a quote the questions ask about must be in it.
         ...(c.expectQuotesInSpec ?? []).flatMap(pn => {
           const page = out.pages.find(p => p.pageNum === pn)

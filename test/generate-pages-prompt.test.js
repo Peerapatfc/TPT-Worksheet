@@ -35,3 +35,12 @@ describe('buildPrompt', () => {
     expect(prompt).toContain('1. How many cats?')
   })
 })
+
+describe('buildPrompt — page description is never printed', () => {
+  it('tells the image model not to print the page description as text', () => {
+    const page = { pageNum: 2, type: 'worksheet', imagePrompt: 'Create mini-book pages for students', content: { questions: [] } }
+    const prompt = buildPrompt(basePlan, page)
+    expect(prompt).toMatch(/never print this description or any instruction as text/)
+    expect(prompt.indexOf('never print this description')).toBeLessThan(prompt.indexOf('Create mini-book pages'))
+  })
+})
