@@ -118,3 +118,25 @@ describe('brainstorm validate — graph types the image model cannot draw', () =
     expect(() => validate(plan, 30, 'small')).not.toThrow()
   })
 })
+
+describe('brainstorm validate — imagePrompt written as a command', () => {
+  it.each([
+    'Create mini-book pages for students to complete, illustrating and sequencing thanksgiving day activities in a narrative form.',
+    'Design worksheet pages that students can fill in about the water cycle.',
+    'Generate activity pages for teachers to print about fractions.',
+  ])('rejects "%s"', (imagePrompt) => {
+    const plan = makePlan({ worksheets: 10 })
+    plan.pages[3].imagePrompt = imagePrompt
+    expect(() => validate(plan, 30, 'small')).toThrow(/written as a command/)
+  })
+
+  it.each([
+    'A page with six labeled boxes where students match each animal to its habitat.',
+    'Mini-book page layout with a sequencing strip down the left side.',
+    'Bar graph of crops harvested with questions',
+  ])('accepts the description "%s"', (imagePrompt) => {
+    const plan = makePlan({ worksheets: 10 })
+    plan.pages[3].imagePrompt = imagePrompt
+    expect(() => validate(plan, 30, 'small')).not.toThrow()
+  })
+})

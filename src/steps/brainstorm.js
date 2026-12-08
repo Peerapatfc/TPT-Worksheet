@@ -348,7 +348,7 @@ Step 5: Estimate teachingDuration in minutes (e.g. "30 minutes", "45-60 minutes"
 
 Step 6: Pick a themeColor — one hex color code (e.g. "#1B4F8A", "#2E7D32", "#6A1B9A") that matches the topic's mood. Must be a dark, saturated color suitable for a professional worksheet border and header bar. This exact hex will be used on EVERY page of this set.
 
-Step 7: For each worksheet/activity page, write an imagePrompt describing the activity (its skill and layout). Do NOT write the questions — they are generated in a later step.
+Step 7: For each worksheet/activity page, write an imagePrompt describing the activity (its skill and layout). Do NOT write the questions — they are generated in a later step. Write it as a description of the finished page ("A page with six labeled boxes…"), never as a command ("Create mini-book pages for students to complete…") — the image generator prints command text onto the page.
 For the cover page's imagePrompt, name the specific subjects to illustrate: when the set is about particular people, characters, animals or objects, list EACH ONE by name (with one identifying detail) and say to show no others — never write "a group of historical figures" or similar, or the image model will draw whoever it likes. The people/things named on the cover must be exactly the ones the worksheet pages cover.
 
 Step 8: For educationStandards, pick 2–5 specific standard codes that this resource FULLY covers:
@@ -445,6 +445,10 @@ Call the generate_worksheet_plan function with the complete plan.`
 }
 
 // Activities whose grid/path an image model cannot draw consistently.
+// An imagePrompt written as a command ("Create mini-book pages for students to complete…") gets
+// printed on the page by the image model, so it must describe the page instead.
+export const PRINTED_INSTRUCTION = /^\s*(create|generate|design|make|produce|build|develop)\b[^.]{0,60}\b(pages?|worksheets?|activit(?:y|ies)|mini[\s-]?books?|templates?)\b[^.]{0,100}\b(for|to|that)\b[^.]{0,40}\b(students?|learners?|children|kids|teachers?)\b/i
+
 const BANNED_ACTIVITY = /\b(crossword|word[\s-]?search|maze|dot[\s-]to[\s-]dot|connect[\s-]the[\s-]dots|pie[\s-]?chart|line[\s-]graph|(double|grouped|side[\s-]by[\s-]side)[\s-]bar|(mis|wrongly[\s-]?)drawn[\s-]graph|error[\s-]spotting[\s-]graph|(find|spot|fix|correct)[\s-]the[\s-](mistake|error)s?[\s-]in[\s-]the[\s-]graph)\b/i
 
 /**
@@ -493,6 +497,9 @@ export function validate(plan, maxPages, packageType) {
   if (validTags.length === 0) throw new Error('No valid tags after filtering')
   if (!plan.tptListing?.teachingDuration)
     throw new Error('Missing tptListing.teachingDuration')
+  const commands = plan.pages.filter(p => PRINTED_INSTRUCTION.test(p.imagePrompt ?? ''))
+  if (commands.length > 0)
+    throw new Error(`pages ${commands.map(p => p.pageNum).join(', ')} have an imagePrompt written as a command ("Create … pages for students"), which the image generator prints on the page — rewrite each as a description of the page ("A page with …")`)
   const banned = plan.pages.filter(p => BANNED_ACTIVITY.test(`${p.filename ?? ''} ${p.imagePrompt ?? ''}`))
   if (banned.length > 0)
     throw new Error(`pages ${banned.map(p => p.pageNum).join(', ')} plan a crossword/word search/maze/dot-to-dot/pie chart/line graph/double bar graph/misdrawn graph, which the image generator cannot draw correctly — replace them with matching, fill-in-the-blank, labeling, sorting, or single-series bar/picture graphs and tables`)

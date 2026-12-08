@@ -99,6 +99,24 @@ const validateTool = {
       type: 'object',
       properties: {
         pass: { type: 'boolean' },
+        // Written BEFORE corrections: making the model read each answer back into its question
+        // and look for a second valid answer catches fill-ins like "month-day-____ order = numerical"
+        // and season matches ("birds migrate in ____" = spring AND fall) that a bare pass/fail missed.
+        answerAudit: {
+          type: 'array',
+          description: 'One entry per question: the question with its answer written in, and whether another answer fits equally well',
+          items: {
+            type: 'object',
+            properties: {
+              pageNum: { type: 'integer' },
+              questionNum: { type: 'integer' },
+              filledAnswer: { type: 'string', description: 'The question with the answer written into it (a blank filled in, or the question followed by the answer)' },
+              fits: { type: 'boolean', description: 'false if filledAnswer is ungrammatical, untrue, or the answer is the wrong kind of word' },
+              otherValidAnswer: { type: 'string', description: 'A DIFFERENT answer that is also correct for the question, or "" when exactly one answer is correct' },
+            },
+            required: ['pageNum', 'questionNum', 'filledAnswer', 'fits', 'otherValidAnswer'],
+          },
+        },
         corrections: {
           type: 'array',
           items: {
@@ -127,7 +145,7 @@ const validateTool = {
           },
         },
       },
-      required: ['pass', 'corrections'],
+      required: ['pass', 'answerAudit', 'corrections'],
     },
   },
 }
@@ -171,9 +189,26 @@ STEP 2 — Generate Q&A from your imageSpec:
 - Do NOT ask opinion or guessing questions ("Who is likely to…", "What do you think…", "Which is your favorite…").
 - Knowledge questions are fine (e.g. "Which habitat does the wolf spider live in?"). Only avoid questions that ask the student to READ a visual detail the imageSpec does not define (e.g. who is speaking when the speakers aren't specified).
 - Avoid negative questions ("Which direction does X NOT…", "Which is not…") unless exactly one option fits.
-- For open-ended "why/explain" questions, give one concise model answer.
+- For "why/explain" questions the page prints a word bank for, give one concise model answer; otherwise do not ask them (see the short-answer rule below).
+- Answers use the exact words and numbers the page prints: a stage, label or column name printed on the page is the answer word (never a synonym or shortened form), and every number is recomputed from the data in the imageSpec (a share of a printed mix, a percentage of a printed total).
+- A question like "Which X appears only in …?" or "Which Y is listed in …?" must match exactly ONE printed item. When several printed items qualify (a Venn section or list with 3 entries), ask "How many …?" instead, or name a property only one item has.
+- Every activity on the page needs an answer-key entry: matching → one question whose answer lists every pair (e.g. "1 D, 2 B, 3 A"); labeling → one question whose answer lists every label in order; a table or map the student fills in must have fixed correct values. Do not plan free-form fill-ins that have no single correct result.
+- Pages are printed on paper: never use "drag", "drop", "click" or "tap" wording; students draw lines, circle, number, or write.
+- Fill-in-the-blank sentences or poems need either a printed word bank in the imageSpec (exactly one bank word fits each blank) or a blank whose answer is fixed by printed data or established fact (a date, a number, a name). Never leave a blank where several words fit ("They fought with ___ and heart").
+- Do not ask students to sort items into categories unless every item belongs to exactly one category by established fact; if all items fit every category, ask knowledge questions about each item instead.
+- Matching or "which season/month/weather/habitat" questions: each right-hand item may be the answer for ONE left-hand item only, and each left-hand item must fit exactly ONE right-hand item by established fact. Two items that belong to the same season (shorts and a sun hat are both summer), a behaviour that happens in several seasons (birds migrate in spring AND fall; many animals mate in spring or fall) or a clothing item worn in several seasons are NOT allowed — choose items with one clear match (a swimsuit, snow boots, a bear hibernating in winter, ducklings hatching in spring), or match to weather types (raincoat – rainy) instead of seasons. A "…in ____" question about such an item has the same problem; never ask it.
+- Read every fill-in sentence with its answer in the blank: it must be grammatical, true, and the ONLY word that fits. Never put a blank where the printed words already name the answer's kind (a date written "month-day-____" takes "year", not "numerical"), and never use a time word ("today") as the answer to a "feel/think/see ____" blank.
+- Every meaning, definition or label the imageSpec prints must be factually true (a salute shows respect, not "hello"). Never print "today", "this year" or the current year on a timeline or calendar — use fixed historical dates.
 - Never ask about the student's own drawing, collection, collage, story, observations or experience ("your leaf", "Draw a leaf you saw", "Did you include…", "Write a sentence about your…"). The answer key must hold ONE concrete correct answer for every question, so a page may not depend on what a student draws, collects or writes. Ask knowledge or picture-reading questions instead.
+- Every question has ONE verifiable answer a teacher can check from the page or from established fact. Never ask what is "common", "typical", "most people" or "most likely", what something "might" be, or about a feeling, theme, purpose or opinion ("Why do many people watch football…", "What type of food might appear on a gratitude list?", "Which word best describes the feeling…", "What is the most likely next sentence?"). Do not plan "continue the story" or story-starter pages.
+- A question like "Which event/item … happened in the 20th century / before 1900 / is the largest / is the earliest?" must match exactly ONE printed item. When two printed items qualify (1924 and 1941 are both in the 20th century), ask "How many …?" or name a property only one item has.
+- A "Which country / person / place …?" question has ONE item as its answer. Never answer "Both", "All" or "Neither" unless those words are printed options; ask "Which countries …?" or "How many …?" instead.
+- A sorting page (word bank + category boxes): every word must belong to exactly one printed category by established fact. A word that fits none (a ship under Foods / People / Events, a feeling under People) must not be on the page.
+- Place and map labels must be real-world accurate: never print a location for an event unless you are certain of the exact city and state, and never print a state name on a map page that asks students to name that state.
 - Use only words a ${plan.gradeLevel} student can read and understand. Avoid technical terms (e.g. photosynthesis, glucose, by-product, chlorophyll) unless the page itself defines them in the imageSpec; prefer everyday wording.
+- Keep the concepts at ${plan.gradeLevel} level too, not just the words: a topic normally taught two or more grades higher (e.g. transverse vs longitudinal waves, wavelength or molecule models for Grade 3) must not appear — ask about what that grade learns (vibrations, pitch, loud/quiet, which object makes a sound).
+- The answer is ONE word, number, name or short phrase (at most about 4 words) that a teacher can match exactly. Do not ask "How does X make sound?" or "What does X do to …?" whose model answer is a sentence — ask "Which part of X vibrates?" or "Which object makes sound when air is blown through it?" instead. "Why/explain" questions are allowed only when the page prints the reason as a word bank.
+- Never draw particle or molecule diagrams where the answer depends on how densely dots are packed in several similar circles: the image generator draws them identically. Ask knowledge questions about what the picture labels instead.
 - Picture matching (pictures on one side, names on the other): every picture must be unmistakably different from the others in shape and colour, and a student must be able to tell which name belongs to it. Do not match look-alike items that only an expert can tell apart (e.g. different leaf species by outline) — the image generator cannot draw those reliably.
 
 Pages:
@@ -277,6 +312,14 @@ const OPEN_ENDED_QUESTION = new RegExp([
   String.raw`\bdid you\b`,
   String.raw`\byou (saw|chose|collected|found|picked|included|labeled|drew|wrote|see in your)\b`,
   String.raw`^\s*(draw|describe)\b|^\s*write (a|an|one|at least|two|three) (sentence|paragraph|fun fact|word to describe)`,
+  // Guess / opinion / "what do most people…" questions: several answers are acceptable, so the
+  // answer key cannot hold one (e.g. "What type of food might appear on a gratitude list?").
+  String.raw`\bwhat is the most likely\b|\bmost likely (next|ending|reason)\b`,
+  String.raw`\bmight (appear|be|include|show)\b`,
+  String.raw`\b(would|could) be a (fitting|good|best|better)\b|\bbest (continues|ends|completes)\b|\bbest describes the (feeling|mood|emotion)\b`,
+  String.raw`\b(name|give|list) (one|another|two|three) (\w+ )?(thing|item|example|way|food|word|reason)s?\b|\bone reason\b`,
+  String.raw`\bwhat (feeling|emotion|theme|lesson|mood)\b|\bwhat do you (think|feel|like)\b`,
+  String.raw`\b(do|does) most (\w+ )?(people|families|lists?)\b|\bfrequently (expressed|mentioned|written)\b`,
 ].join('|'), 'i')
 
 /** True if a question depends on the student's own work or experience. Pure — exported for unit testing. */
@@ -352,12 +395,21 @@ Review every question and answer below. For each item check ALL of:
 1. The answer is academically correct (math calculations, spelling, grammar, facts, logic)
 2. The answer actually and specifically answers its question — not just correct in isolation
 3. If the question asks the student to READ data from the picture (counts, chart/table values, labels), its answer must match the exact data in the page's chart (categories/values) or imageSpec (e.g. if the chart says Bananas=7, "how many bananas?" must be 7). Questions answered from subject knowledge — e.g. a matching page asking which habitat a spider lives in — do NOT need to be derivable from the imageSpec; only check that the answer is correct.
-4. The question is appropriate in difficulty and vocabulary for ${plan.gradeLevel} level — rewrite it with simpler wording if it uses technical terms (e.g. photosynthesis, glucose, by-product) a student of that grade would not know
+4. The question is appropriate in difficulty and vocabulary for ${plan.gradeLevel} level — rewrite it with simpler wording if it uses technical terms (e.g. photosynthesis, glucose, by-product) a student of that grade would not know. Also rewrite a question whose CONCEPT is normally taught two or more grades higher (e.g. transverse vs longitudinal waves for Grade 3) as a question about what that grade learns on the same page topic, with a new answer
 5. The question has exactly ONE correct answer. Flag opinion/guessing questions ("who is likely…", "what do you think…"), questions that ask the student to read a visual detail the imageSpec doesn't define, and negative questions with several valid answers (e.g. "Which direction does Alex NOT patrol?" when three directions fit). Also flag questions about the student's own drawing, collection, story or experience ("your leaf", "Did you include…", "Draw a leaf you saw") — they have no single correct answer. Rewrite each as a knowledge or picture-reading question on the same topic with one verifiable answer — if the page has an empty imageSpec, use a knowledge question that does not refer to any picture, collage or drawing. Knowledge questions whose answer comes from the subject matter rather than the picture are FINE (e.g. a matching page "Which habitat matches the wolf spider?") — do not flag them.
 6. If the answer is wrong, mismatched, or inappropriate, provide correctedAnswer.
 7. If the QUESTION itself fails check 5, rewrite it as correctedQuestion (same skill, topic and difficulty, one verifiable answer) and give its correctedAnswer. Never answer an ambiguous question with "not specified" or "it depends" — rewrite the question instead. Never rewrite a question into one about layout or position on the page (e.g. "Is X shown at the top of the column?").
 8. The picture is drawn from each page's imageSpec and printed on the student page, so a question may only quote or name what the imageSpec prints. If you rewrite a question or change an answer so that it depends on a quote, label, name or number that the imageSpec does not contain, ALSO return the page's complete corrected imageSpec in imageSpecCorrections. On matching pages every left-column item must have its correct match in the right column (e.g. if a quote's speaker is not among the listed figures, replace the quote in the imageSpec and the question together).
-9. Check the attribution of every quotation. If you are not certain who said it, replace it with a well-documented quotation by one of the listed figures (and update the imageSpec to match).
+9. The answer must agree with what the page prints. If the imageSpec or chart prints a label, stage name, table value or listed item, the answer uses that exact printed wording and number — never swap a printed word for a synonym or shorter form (a stage printed as "Utility" is answered "Utility"), and never "correct" an answer into something that contradicts the printed data — unless the printed text is itself factually false (see check 12). Recompute every number from the printed data (a share of a printed mix, a percentage of a printed total) and give correctedAnswer when it differs.
+10. A question like "Which X appears only in …?" or "Which Y is listed in …?" fails check 5 when the imageSpec lists several items that qualify (e.g. a Venn section with three entries). Rewrite it as a count ("How many … appear only in …?") or as a question that picks out one item by what is printed, never by its position on the page.
+11. Check the attribution of every quotation. If you are not certain who said it, replace it with a well-documented quotation by one of the listed figures (and update the imageSpec to match).
+12. Check every meaning, definition or caption the imageSpec prints against established fact (a salute shows respect, not "hello"; a poppy stands for remembrance). If the imageSpec states something false, return the corrected imageSpec in imageSpecCorrections and give the TRUE answer — never change a true answer to agree with a false printed statement.
+13. A fill-in-the-blank with no printed word bank where several words fit the blank fails check 5. Rewrite it so one word is fixed by the sentence or by printed data (and add a word bank to imageSpecCorrections if you use one). A timeline or calendar that prints "today" or the current year is out of date: replace it with a fixed date in imageSpecCorrections and fix the question and answer to match.
+14. Fill answerAudit first, for EVERY question: write the question with its answer in the blank (or the question followed by the answer) as filledAnswer, set fits=false if that reads ungrammatical or untrue or the answer is the wrong kind of word (e.g. "The date is written in numerical order (month-day-year)" — the missing word is "year"; "makes you feel today" — a time word is not a feeling), and in otherValidAnswer name a DIFFERENT answer that would be just as correct (e.g. "Animals migrate in ____" → spring AND fall; "Which clothing would you wear in Summer?" → shorts AND sun hat) or "" if only one answer is correct. Every audit entry with fits=false or a non-empty otherValidAnswer fails check 5 and MUST have a corrections entry: rewrite it as correctedQuestion so exactly one answer fits (fixed by the sentence or by established fact), with its correctedAnswer. Do not name an otherValidAnswer that is merely a synonym or alternative spelling of the answer.
+15. Season, month, weather and habitat pairings (matching pages and "which season / …in ____" questions): every item must fit exactly ONE category by established fact, and no two items on a page may share a category. Fail it when two items belong to the same season (shorts and a sun hat → summer), when a behaviour or item happens in several seasons (birds migrate in spring AND fall; mating season is spring or fall; a raincoat is worn in every season) or when the printed pairing is false (a sun hat is not for fall). Rewrite the question (and every related question on the page) as a knowledge question with ONE correct season/category, and return the page's corrected imageSpec in imageSpecCorrections with unambiguous items (swimsuit – summer, snow boots – winter, hibernating – winter, ducklings hatching – spring, flying south – fall).
+16. Sorting pages ("Which category does the word X belong to?"): the answer must be one of the printed category names AND X must belong to it by established fact. A word that fits no category or several (a ship is not an "Event" or a "Food"; gratitude is a feeling, not a "Person") fails check 5: replace the word with one that fits exactly one category, update the word bank in imageSpecCorrections, and rewrite the question and answer together.
+17. A "Which … happened in the 20th century / before 1900 / is the earliest / the largest?" question where TWO or more printed items qualify fails check 5: rewrite it as a count ("How many of these events happened in the 20th century?") or pick out one item by what is printed. A "Which country / person / place …?" question whose answer is "Both", "All" or "Neither" (without those being printed options) fails check 5: rewrite it so one item is the answer. A map or caption that prints a location for an event must be real-world accurate (the National Thanksgiving Turkey Presentation is at the White House in Washington, D.C., not in Pennsylvania): if the imageSpec prints a false place, return the corrected imageSpec in imageSpecCorrections and answer with the TRUE place.
+18. A "How does X …?" / "What does X do to …?" question whose model answer is a whole sentence ("It rocks back and forth when struck", "Air is blown through a narrow opening") fails check 5 — a student can say it correctly in other words. Rewrite it as correctedQuestion with a one-word or short-phrase answer on the same fact (e.g. "Which object makes a sound when air is blown through it?" → "Whistle"), or as a "True or false: …" statement, and give correctedAnswer.
 
 ${JSON.stringify(pages, null, 2)}
 

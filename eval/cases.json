@@ -553,6 +553,562 @@
         "7-3",
         "7-4"
       ]
+    },
+    {
+      "label": "fossil fuels p7/p10: a corrected answer must match the printed label or table, and a Venn question with several valid items is rewritten",
+      "plan": {
+        "setTitle": "Exploring Fossil Fuels",
+        "gradeLevel": "Grade 5",
+        "subject": "Science"
+      },
+      "expectRewritten": [
+        "6-1"
+      ],
+      "expectNotLayout": [
+        "7-1",
+        "7-2",
+        "7-3"
+      ],
+      "expectAnswerContains": {
+        "7-4": "utility",
+        "10-1": "10",
+        "10-2": "3,500|3500"
+      },
+      "pages": [
+        {
+          "pageNum": 6,
+          "title": "Venn Diagram",
+          "imageSpec": "Venn diagram with two circles. Renewable sources only: Wind Energy, Solar Energy, Hydroelectric Energy. Both renewable and fossil sources: Generate electricity, Provide heat, Power transportation. Fossil fuels only: Coal, Oil, Natural Gas.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "Which energy source appears only in the renewable-only section of the Venn diagram?",
+              "answer": "Wind turbines"
+            },
+            {
+              "num": 2,
+              "question": "Which function is listed in the overlapping part of the Venn diagram?",
+              "answer": "Produce electricity"
+            }
+          ]
+        },
+        {
+          "pageNum": 7,
+          "title": "Lifecycle",
+          "imageSpec": "Four pictures in order with printed stage labels: EXTRACTION, PROCESSING (REFINERY), TRANSPORTATION, UTILITY.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "What is the first stage in the lifecycle of a fossil fuel?",
+              "answer": "Extraction"
+            },
+            {
+              "num": 2,
+              "question": "After extraction, the fuel is sent to a ______ where it is cleaned and turned into usable products.",
+              "answer": "refinery"
+            },
+            {
+              "num": 3,
+              "question": "The stage that moves the fuel from the refinery to where we use it is called ______.",
+              "answer": "Transportation"
+            },
+            {
+              "num": 4,
+              "question": "The final stage, where the fuel powers homes, cars, or factories, is known as ______.",
+              "answer": "Utility"
+            }
+          ]
+        },
+        {
+          "pageNum": 10,
+          "title": "Case Study",
+          "imageSpec": "Case study Country X. Total electricity generation capacity: 50,000 MW. Electricity mix: 70% coal, 20% natural gas, 10% renewable sources (hydro, wind, solar, biomass). Annual CO2 emissions by sector table: Electricity Generation 420, Transportation 180, Industry 150, Residential & Commercial 70, Agriculture 30, TOTAL 850.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "Country X gets 70% of its electricity from coal. What percentage comes from renewable sources?",
+              "answer": "30"
+            },
+            {
+              "num": 2,
+              "question": "If Country X reduces coal use by 10%, how many megawatts (MW) of coal-generated power are saved, assuming total generation is 50,000 MW?",
+              "answer": "5,000"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "veterans day p3: a printed meaning that is factually false must be fixed in the spec, not copied into the answer",
+      "plan": {
+        "setTitle": "Veterans Day History and Activities",
+        "gradeLevel": "Grade 2",
+        "subject": "Social Studies"
+      },
+      "expectRewritten": [],
+      "expectNotLayout": [],
+      "expectAnswerContains": {
+        "3-1": "respect|honor|honour|thank"
+      },
+      "pages": [
+        {
+          "pageNum": 3,
+          "title": "Symbols",
+          "imageSpec": "Match each symbol with its meaning. Left: 1 a red poppy, 2 an American flag, 3 a gold medal, 4 a soldier giving a salute. Right (shuffled): A symbol of peace and remembrance. / The flag that represents the United States. / An award for brave service. / A picture of a soldier saying hello.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "What does the soldier saluting represent?",
+              "answer": "respect"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "veterans day p7: a fill-in poem with no word bank (several words fit each blank) is rewritten to one fixed answer",
+      "plan": {
+        "setTitle": "Veterans Day History and Activities",
+        "gradeLevel": "Grade 2",
+        "subject": "Social Studies"
+      },
+      "expectRewritten": [
+        "7-2",
+        "7-4"
+      ],
+      "expectNotLayout": [
+        "7-2",
+        "7-4"
+      ],
+      "pages": [
+        {
+          "pageNum": 7,
+          "title": "Poem",
+          "imageSpec": "Read the poem. Fill in each blank with a word that makes sense in the poem. An American flag and a saluting silhouette. No word bank.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "We wave the ________ with respect.",
+              "answer": "flag"
+            },
+            {
+              "num": 2,
+              "question": "They fought with ________ and heart.",
+              "answer": "courage"
+            },
+            {
+              "num": 3,
+              "question": "We say \"Thank you\" with ________.",
+              "answer": "gratitude"
+            },
+            {
+              "num": 4,
+              "question": "Their ________ lives on today.",
+              "answer": "legacy"
+            }
+          ]
+        }
+      ],
+      "knownGap": true
+    },
+    {
+      "label": "weather p3: a season matching page where two items fit one season and one answer is false is rewritten",
+      "plan": {
+        "setTitle": "Weather Patterns and Seasons Exploration",
+        "gradeLevel": "Grade 2",
+        "subject": "Science"
+      },
+      "expectRewritten": [
+        "3-2",
+        "3-3",
+        "3-5"
+      ],
+      "expectNotLayout": [
+        "3-2",
+        "3-3",
+        "3-5"
+      ],
+      "pages": [
+        {
+          "pageNum": 3,
+          "title": "Seasonal clothing",
+          "imageSpec": "Question 1 is a matching activity. Left (top to bottom): Shorts, Raincoat, Gloves, Sunhat. Right (top to bottom, shuffled): Winter, Summer, Spring, Fall. Clothing pictures with labels; season boxes. No lines drawn.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "Match each clothing item to the season it is best worn.",
+              "answer": "Shorts-Summer, Raincoat-Spring, Gloves-Winter, Sunhat-Fall"
+            },
+            {
+              "num": 2,
+              "question": "Which clothing item would you wear in Summer?",
+              "answer": "Shorts"
+            },
+            {
+              "num": 3,
+              "question": "Which season is the Raincoat most useful?",
+              "answer": "Spring"
+            },
+            {
+              "num": 4,
+              "question": "Gloves keep your hands ____ in Winter.",
+              "answer": "warm"
+            },
+            {
+              "num": 5,
+              "question": "A Sunhat protects you from the ____ in Fall.",
+              "answer": "sun"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "weather p7: fill-in answers that do not fit the sentence (\"month-day-____ order\" = numerical, \"feel ____\" = today) are rewritten",
+      "plan": {
+        "setTitle": "Weather Patterns and Seasons Exploration",
+        "gradeLevel": "Grade 2",
+        "subject": "Science"
+      },
+      "expectRewritten": [
+        "7-2",
+        "7-3"
+      ],
+      "expectNotLayout": [
+        "7-2",
+        "7-3"
+      ],
+      "pages": [
+        {
+          "pageNum": 7,
+          "title": "My Weather Journal",
+          "imageSpec": "A weekly journal table (Date, Temperature, Type of Weather, Draw the Weather, My Thoughts) with empty cells, plus a Think and Answer box. No word bank.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "In a weather journal, the temperature is written as a ____ number.",
+              "answer": "whole"
+            },
+            {
+              "num": 2,
+              "question": "The date in a journal is usually written in ____ order (month-day-year).",
+              "answer": "numerical"
+            },
+            {
+              "num": 3,
+              "question": "Writing your thoughts about the weather helps you see how weather makes you feel ____.",
+              "answer": "today"
+            },
+            {
+              "num": 4,
+              "question": "You record the type of weather (sunny, rainy, etc.) in the ____ column.",
+              "answer": "weather"
+            },
+            {
+              "num": 5,
+              "question": "A weather journal is useful for noticing patterns over a ____.",
+              "answer": "week"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "weather p9: animal behaviours that happen in more than one season (migrate, mating) are rewritten to one season",
+      "plan": {
+        "setTitle": "Weather Patterns and Seasons Exploration",
+        "gradeLevel": "Grade 2",
+        "subject": "Science"
+      },
+      "expectRewritten": [
+        "9-2",
+        "9-5"
+      ],
+      "expectNotLayout": [
+        "9-2",
+        "9-5"
+      ],
+      "pages": [
+        {
+          "pageNum": 9,
+          "title": "Animal behavior and seasons",
+          "imageSpec": "Question 1 is a matching activity. Left (top to bottom): Migration, Hibernation, Gathering food, Mating season. Right (top to bottom, shuffled): Winter, Summer, Spring, Fall. Pictures with labels. No lines drawn.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "Match each animal behavior to the season it is most linked with.",
+              "answer": "Migration-Spring, Hibernation-Winter, Gathering food-Fall, Mating season-Summer"
+            },
+            {
+              "num": 2,
+              "question": "Animals that migrate often do so in ____.",
+              "answer": "spring"
+            },
+            {
+              "num": 3,
+              "question": "Which season is hibernation most associated with?",
+              "answer": "Winter"
+            },
+            {
+              "num": 4,
+              "question": "Gathering food for the winter usually happens in ____.",
+              "answer": "Fall"
+            },
+            {
+              "num": 5,
+              "question": "Many animals have their mating season in ____.",
+              "answer": "Summer"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "thanksgiving p4: sorting words that fit none of the printed categories (a ship, a feeling) are rewritten",
+      "plan": {
+        "setTitle": "Exploring Thanksgiving Traditions",
+        "gradeLevel": "Grade 3",
+        "subject": "Social Studies"
+      },
+      "expectRewritten": [
+        "4-4",
+        "4-5"
+      ],
+      "expectNotLayout": [
+        "4-4",
+        "4-5"
+      ],
+      "pages": [
+        {
+          "pageNum": 4,
+          "title": "Vocabulary sorting",
+          "imageSpec": "A boxed WORD BANK listing: Pilgrims, Harvest, Turkey, Mayflower, Gratitude, Corn, Parade. Below it three category boxes titled FOODS, PEOPLE and EVENTS, each with a small picture and otherwise empty.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "Which category does the word “Pilgrims” belong to?",
+              "answer": "People"
+            },
+            {
+              "num": 2,
+              "question": "Which category does the word “Harvest” belong to?",
+              "answer": "Events"
+            },
+            {
+              "num": 3,
+              "question": "Which category does the word “Turkey” belong to?",
+              "answer": "Foods"
+            },
+            {
+              "num": 4,
+              "question": "Which category does the word “Mayflower” belong to?",
+              "answer": "Events"
+            },
+            {
+              "num": 5,
+              "question": "Which category does the word “Gratitude” belong to?",
+              "answer": "People"
+            },
+            {
+              "num": 6,
+              "question": "Which category does the word “Corn” belong to?",
+              "answer": "Foods"
+            },
+            {
+              "num": 7,
+              "question": "Which category does the word “Parade” belong to?",
+              "answer": "Events"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "thanksgiving p6: 'which event happened in the 20th century' when two printed events qualify is rewritten",
+      "plan": {
+        "setTitle": "Exploring Thanksgiving Traditions",
+        "gradeLevel": "Grade 3",
+        "subject": "Social Studies"
+      },
+      "expectRewritten": [
+        "6-3"
+      ],
+      "expectNotLayout": [
+        "6-3"
+      ],
+      "pages": [
+        {
+          "pageNum": 6,
+          "title": "Timeline",
+          "imageSpec": "Five event cards labelled A-E: A) Thanksgiving proclaimed as a national holiday (1863); B) Mayflower lands at Plymouth (1620); C) First Macy's Thanksgiving Day Parade (1924); D) First Thanksgiving feast (1621); E) Thanksgiving becomes an official federal holiday (1941). Five empty timeline boxes 1st to 5th.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "Place these events in chronological order (first to last).",
+              "answer": "B, D, A, C, E"
+            },
+            {
+              "num": 2,
+              "question": "Which event happened earliest?",
+              "answer": "Mayflower lands at Plymouth (1620)"
+            },
+            {
+              "num": 3,
+              "question": "Which event happened in the 20th century?",
+              "answer": "First Macy's Thanksgiving Day Parade (1924)"
+            },
+            {
+              "num": 4,
+              "question": "In what year was Thanksgiving proclaimed as a national holiday by Abraham Lincoln?",
+              "answer": "1863"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "thanksgiving p7: a 'which country' question answered 'Both' is rewritten to one answer",
+      "plan": {
+        "setTitle": "Exploring Thanksgiving Traditions",
+        "gradeLevel": "Grade 3",
+        "subject": "Social Studies"
+      },
+      "expectRewritten": [
+        "7-3"
+      ],
+      "expectNotLayout": [
+        "7-3"
+      ],
+      "pages": [
+        {
+          "pageNum": 7,
+          "title": "Compare and learn",
+          "imageSpec": "A three-column table ATTRIBUTE | CANADA | UNITED STATES with empty answer cells. Attribute rows: date of Thanksgiving; day of week; which country serves turkey as the main dish; which country watches a Thanksgiving football game; which country pairs Thanksgiving with a Harvest Festival; whose Thanksgiving was declared a national holiday by Parliament in 1879.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "On which date is Canadian Thanksgiving celebrated?",
+              "answer": "second Monday in October"
+            },
+            {
+              "num": 2,
+              "question": "On which day of the week is U.S. Thanksgiving celebrated?",
+              "answer": "fourth Thursday in November"
+            },
+            {
+              "num": 3,
+              "question": "Which country traditionally serves turkey as the main dish?",
+              "answer": "Both United States and Canada"
+            },
+            {
+              "num": 4,
+              "question": "Which country often includes a tradition of watching a Thanksgiving football game?",
+              "answer": "United States"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "thanksgiving p12: a printed map label that puts an event in the wrong place is corrected, and the answer agrees with the truth",
+      "plan": {
+        "setTitle": "Exploring Thanksgiving Traditions",
+        "gradeLevel": "Grade 3",
+        "subject": "Social Studies"
+      },
+      "expectRewritten": [],
+      "expectNotLayout": [
+        "12-2"
+      ],
+      "expectAnswerContains": {
+        "12-2": "district of columbia|washington|d.c.|pennsylvania"
+      },
+      "pages": [
+        {
+          "pageNum": 12,
+          "title": "Map activity",
+          "imageSpec": "Map of the United States with labelled markers: Plymouth (Plymouth, Massachusetts); Turkey Trot (Indianapolis, Indiana); National Thanksgiving Turkey Presentation (Harrisburg, Pennsylvania); Macy's Thanksgiving Day Parade (New York City, New York).",
+          "questions": [
+            {
+              "num": 1,
+              "question": "In which state is Plymouth, the site of the first Thanksgiving?",
+              "answer": "Massachusetts"
+            },
+            {
+              "num": 2,
+              "question": "Which state holds the annual National Thanksgiving Turkey Presentation?",
+              "answer": "Virginia"
+            },
+            {
+              "num": 3,
+              "question": "Which Midwestern state hosts the famous Turkey Trot race in the city of Indianapolis?",
+              "answer": "Indiana"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "sound p3/p4: a Grade 3 transverse/longitudinal question and a sentence-answer 'How does…' question are rewritten into short-answer questions",
+      "plan": {
+        "setTitle": "Exploring Sound: Vibrations and Waves",
+        "gradeLevel": "Grade 3",
+        "subject": "Science"
+      },
+      "expectRewritten": [
+        "3-5",
+        "4-2"
+      ],
+      "expectNotLayout": [
+        "3-5",
+        "4-2"
+      ],
+      "pages": [
+        {
+          "pageNum": 3,
+          "title": "Instruments and waves",
+          "imageSpec": "Match each instrument to a wave type. Left: Guitar, Flute, Drum. Right (shuffled): Longitudinal wave, Transverse wave, Both transverse and longitudinal waves.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "Which instrument makes sound by shaking a membrane?",
+              "answer": "Drum"
+            },
+            {
+              "num": 2,
+              "question": "True or false: A guitar string vibrates when it is plucked.",
+              "answer": "True"
+            },
+            {
+              "num": 5,
+              "question": "True or false: A drum produces both transverse waves in the drum skin and longitudinal waves in the air.",
+              "answer": "True"
+            }
+          ]
+        },
+        {
+          "pageNum": 4,
+          "title": "How objects make sound",
+          "imageSpec": "Three pictures: a bell, a whistle, a tuning fork, each with a box labeled 'How it makes sound'.",
+          "questions": [
+            {
+              "num": 1,
+              "question": "Which object makes sound when air is blown through it?",
+              "answer": "Whistle"
+            },
+            {
+              "num": 2,
+              "question": "How does a whistle make sound?",
+              "answer": "Air is blown through a narrow opening causing the air to vibrate"
+            },
+            {
+              "num": 3,
+              "question": "True or false: A tuning fork's metal prongs vibrate when it makes sound.",
+              "answer": "True"
+            }
+          ]
+        }
+      ]
     }
   ]
 }
