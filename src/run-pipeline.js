@@ -7,7 +7,9 @@ import { uploadDrive, checkGoogleToken } from './steps/upload-drive.js'
 import { notifyTelegram, notifySkip } from './steps/notify-telegram.js'
 import { marketCheck, resolveMarketCheckMode } from './steps/market-check.js'
 import { readTopicHistory, saveTopicEntry } from './steps/topic-history.js'
+import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { appendLog } from './lib/logger.js'
+import { slugify } from './lib/slugify.js'
 import { getPackageType } from './lib/package-type.js'
 import { costSummary } from './lib/cost-tracker.js'
 import { addReviewNote, reviewNotes, buildReviewMessage } from './lib/review-notes.js'
@@ -23,21 +25,63 @@ import { pageRenderer, isHybridOnly } from './config/renderer.js'
  */
 export async function runPipeline() {
   try {
-    await runSteps()
+    const planned = await planPhase()
+    if (planned.skipped) return
+    await renderPhase(planned)
   } finally {
     appendLog({ step: 'cost', ...costSummary() })
   }
 }
 
-async function runSteps() {
+const PLANS_DIR = 'plans'
+
+/**
+ * Plan phase only (schedule entry): history → market check → brainstorm →
+ * content, then saves `plans/{date}_{slug}.json` for a human to review/edit
+ * and tells Telegram. No image spend, no Drive/Supabase writes.
+ * Returns the saved file path, or null when the market check skipped the day.
+ */
+export async function runPlan() {
+  try {
+    const planned = await planPhase()
+    if (planned.skipped) return null
+    mkdirSync(PLANS_DIR, { recursive: true })
+    const file = `${PLANS_DIR}/${planned.runDate}_${slugify(planned.plan.setTitle, 60)}.json`
+    writeFileSync(file, JSON.stringify(planned, null, 2))
+    appendLog({ step: 'plan_saved', status: 'ok', file })
+    try {
+      await notifySkip(`📝 Worksheet plan ready: ${planned.plan.setTitle}\n${planned.plan.pages.length} pages · ${planned.packageType}\nEdit ${file}, then run: npm run render -- ${file}`)
+    } catch (err) {
+      console.warn(`Telegram plan notice failed — continuing: ${err.message}`)
+    }
+    return file
+  } finally {
+    appendLog({ step: 'cost', ...costSummary() })
+  }
+}
+
+/** Render phase only: draw a saved (possibly hand-edited) plan file and publish it. */
+export async function runRender(file) {
+  try {
+    const planned = JSON.parse(readFileSync(file, 'utf8'))
+    if (!planned?.plan?.pages?.length || !planned.runDate) throw new Error(`${file} is not a plan file (needs plan.pages and runDate)`)
+    const missing = planned.plan.pages
+      .filter(p => p.type === 'worksheet' || p.type === 'activity')
+      .filter(p => !p.content?.questions?.length)
+      .map(p => p.pageNum)
+    if (missing.length) throw new Error(`pages without questions: ${missing.join(', ')}`)
+    await renderPhase(planned)
+  } finally {
+    appendLog({ step: 'cost', ...costSummary() })
+  }
+}
+
+async function planPhase() {
   const runDate = new Date().toISOString().split('T')[0]
   const start = Date.now()
   const packageType = getPackageType()
   appendLog({ step: 'start', status: 'ok', packageType, pageRenderer: pageRenderer() })
   if (isHybridOnly()) console.log('PAGE_RENDERER=hybrid-only: zero-OpenAI run (Groq + FLUX + code-rendered pages; OPENAI_API_KEY not needed)')
-
-  await checkGoogleToken()
-  appendLog({ step: 'check_google_token', status: 'ok' })
 
   const history = await readTopicHistory()
   appendLog({ step: 'load_history', status: 'ok', count: history.length })
@@ -54,7 +98,7 @@ async function runSteps() {
         console.warn(`Telegram skip notice failed — continuing: ${err.message}`)
       }
       appendLog({ step: 'done', status: 'skipped', durationMs: Date.now() - start })
-      return
+      return { skipped: true }
     }
   }
 
@@ -85,6 +129,15 @@ async function runSteps() {
     pagesWithContent: withContent,
     contentPages: contentPages.length,
   })
+
+  return { plan: planWithContent, runDate, packageType }
+}
+
+async function renderPhase({ plan: planWithContent, runDate }) {
+  const start = Date.now()
+  const plan = planWithContent
+  await checkGoogleToken()
+  appendLog({ step: 'check_google_token', status: 'ok' })
 
   const [pages, marketingSlides] = await Promise.all([
     generatePages(planWithContent),

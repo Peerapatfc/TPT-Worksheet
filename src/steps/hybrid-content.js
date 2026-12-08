@@ -12,7 +12,7 @@
 // it produced, or else to the legacy content prompt (imageSpec + questions), which
 // the router sends to the P1/P2 classifier or gpt-image-2. Then a structured Groq
 // recheck verifies the answers. The legacy path (generate-content.js) is untouched.
-import { groq } from '../llm/clients.js'
+import { groqWithFallback } from '../llm/clients.js'
 import { callTool } from '../llm/tool-call.js'
 import { MODELS } from '../config/constants.js'
 import { addReviewNote } from '../lib/review-notes.js'
@@ -1356,7 +1356,7 @@ export function matchingAmbiguity(spec, args) {
 async function solveMatchingGroq(plan, spec, stats) {
   const t0 = Date.now()
   try {
-    const res = await callTool(groq(), {
+    const res = await callTool(groqWithFallback(), {
       model: MODELS.content,
       maxTokens: MATCHING_CHECK_MAX_TOKENS,
       tool: matchingSolveTool,
@@ -1456,7 +1456,7 @@ Call replacement_pairs with exactly ${need} pair(s).`
 async function fetchReplacementPairsGroq(plan, page, ctx, stats) {
   const t0 = Date.now()
   try {
-    const res = await callTool(groq(), {
+    const res = await callTool(groqWithFallback(), {
       model: MODELS.content,
       maxTokens: MATCHING_REPLACE_MAX_TOKENS,
       tool: matchingReplaceTool,
@@ -1517,7 +1517,7 @@ export function pagesFromFailedGeneration(fg) {
  * 400 tool_use_failed), null when the answer held none, or { chunkError: { status,
  * code } } when the call failed (generateHybridPages caps 400 retries on it).
  */
-export async function fetchHybridChunk(plan, pages, feedback, stats, { client = groq, suggested = null } = {}) {
+export async function fetchHybridChunk(plan, pages, feedback, stats, { client = groqWithFallback, suggested = null } = {}) {
   const t0 = Date.now()
   try {
     const res = await callTool(client(), {
@@ -1838,7 +1838,7 @@ ${JSON.stringify(view, null, 1)}
 
 Call validate_content with your assessment.`
   try {
-    const res = await callTool(groq(), {
+    const res = await callTool(groqWithFallback(), {
       model: MODELS.content,
       maxTokens: 4096,
       tool: hybridValidateTool,

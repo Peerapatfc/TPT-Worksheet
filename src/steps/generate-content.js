@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { groq } from '../llm/clients.js'
+import { groqWithFallback } from '../llm/clients.js'
 import { callTool } from '../llm/tool-call.js'
 import { MODELS } from '../config/constants.js'
 import { slugify } from '../lib/slugify.js'
@@ -8,6 +8,7 @@ import { mapWithConcurrency, readConcurrency } from '../lib/concurrency.js'
 import { addReviewNote } from '../lib/review-notes.js'
 import { quotesMissingFromSpec } from '../lib/spec-consistency.js'
 import { validateChart, repairChart, CHART_TYPES, CHART_ICONS, CHART_LIMITS } from '../lib/chart-page.js'
+import { validateClock, clockQuestions, CLOCK_MINUTES, CLOCK_LIMITS } from '../lib/clock-page.js'
 import { isHybridRenderer } from '../config/renderer.js'
 import { generateHybridContent } from './hybrid-content.js'
 
@@ -47,6 +48,25 @@ const contentTool = {
                   },
                 },
                 required: ['type', 'title', 'categories'],
+              },
+              clock: {
+                type: 'object',
+                description: 'ONLY for a "what time does the clock show?" page (analog clocks to read). Drawn exactly by code, which also writes the questions and answers — omit for every other page.',
+                properties: {
+                  title: { type: 'string' },
+                  clocks: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        hour: { type: 'integer', description: '1-12' },
+                        minute: { type: 'integer', enum: CLOCK_MINUTES },
+                      },
+                      required: ['hour', 'minute'],
+                    },
+                  },
+                },
+                required: ['title', 'clocks'],
               },
               questions: {
                 type: 'array',
@@ -128,6 +148,7 @@ For each worksheet/activity page, follow TWO steps in order:
 STEP 1 — Define imageSpec (exact visual blueprint):
 If the page needs a data visualization, define ALL values precisely so an AI image generator can draw it exactly:
 - Picture graphs, bar graphs, and simple category/number tables: do NOT describe them in imageSpec. Fill "chart" instead — code draws it exactly, so the answer key always matches. Whole numbers only; picture graph ≤${CHART_LIMITS.pictograph.maxCategories} categories and ≤${CHART_LIMITS.pictograph.maxValue} per category (one icon = 1 unit), bar graph ≤${CHART_LIMITS.bar.maxCategories} bars with values ≤${CHART_LIMITS.bar.maxValue}, table ≤${CHART_LIMITS.table.maxCategories} rows. If the data needs bigger numbers than those limits (e.g. 40 or 50 units), use a table instead of a bar/picture graph. Leave imageSpec "" on chart pages. Every question on a chart page must be answerable by reading the chart.
+- Reading analog clocks ("what time does the clock show?"): do NOT describe clocks in imageSpec. Fill "clock" instead — code draws the hands exactly and writes the questions and answers itself, so leave "questions" empty and imageSpec "" on those pages. hour 1-12, minute one of ${CLOCK_MINUTES.join(', ')}, ${CLOCK_LIMITS.minClocks}-${CLOCK_LIMITS.maxClocks} clocks per page, only times the set teaches (a half-hour set uses minute 0 or 30 only). Clock pages are for reading a time; for any other time activity (matching, drawing hands, elapsed time) use the normal imageSpec route.
 - Never plan pie charts, line graphs, double/grouped bar graphs, or "find the mistake in this graph" pages: code draws only one-series picture graphs, bar graphs and tables, and the image model cannot draw the others with correct values. Use a single-series chart or table with questions on the same data.
 - Number sequences / patterns: list every term explicitly
 - Matching activities (draw-a-line): list left column items top-to-bottom, then list right column items in a SHUFFLED order (NOT the same order as left column) so correct answers require diagonal or non-straight lines. Specify both columns explicitly: "Left (top to bottom): A, B, C, D. Right (top to bottom, shuffled): C, A, D, B." Every left item MUST have its correct match among the right items — never list a quote, term or picture whose answer is not in the other column.
@@ -162,7 +183,7 @@ Call the generate_page_content function with content for all pages.`
 
   let res
   try {
-    res = await callTool(groq(), {
+    res = await callTool(groqWithFallback(), {
       model: MODELS.content,
       maxTokens: 8000,
       tool: contentTool,
@@ -217,6 +238,10 @@ export function validateSchema(contentData, contentPages, packageType = 'small')
     const content = contentMap.get(page.pageNum)
     if (!content) {
       issues.push(`page ${page.pageNum} missing`)
+      continue
+    }
+    if (content.clock) {
+      for (const issue of validateClock(content.clock)) issues.push(`page ${page.pageNum} ${issue}`)
       continue
     }
     if (!Array.isArray(content.questions) || content.questions.length === 0) {
@@ -340,7 +365,7 @@ Call the validate_content function with your assessment.`
 
   let res
   try {
-    res = await callTool(groq(), {
+    res = await callTool(groqWithFallback(), {
       model: MODELS.content,
       // gpt-oss is a reasoning model: reasoning tokens count toward this. A 59-question
       // small set used ~3.5k (3k reasoning); 2048 ran out and Groq returned 400 tool_use_failed.
@@ -498,6 +523,25 @@ export function stripAnswerLeaks(contentData) {
  * so if Groq returns nothing after all attempts the run fails rather than
  * shipping pages without content.
  */
+/**
+ * Clock pages get their questions and answers from the drawn clocks (never from the
+ * model, never rewritten by the recheck), so the key always matches the picture. A
+ * clock block that is invalid is dropped so the page falls back to the image model.
+ * Mutates contentData. Pure otherwise — exported for unit testing.
+ */
+export function applyClockQuestions(contentData) {
+  for (const page of contentData.pages) {
+    if (!page.clock) continue
+    if (validateClock(page.clock).length > 0) {
+      delete page.clock
+      continue
+    }
+    page.questions = clockQuestions(page.clock)
+    page.imageSpec = ''
+  }
+  return contentData
+}
+
 export async function generateContent(plan) {
   const contentPages = plan.pages.filter(p => p.type === 'worksheet' || p.type === 'activity')
   if (contentPages.length === 0) return plan
@@ -534,7 +578,9 @@ export async function generateContent(plan) {
     console.warn('generateContent: schema still invalid after retries — using best available content')
     addReviewNote('fallback', `Q&A content still had schema issues after retries: ${best.issues.join(', ')}`)
   }
-  contentData = stripAnswerLeaks(await validateAndCorrect(plan, contentData))
+  // Questions first so the recheck sees real ones, again after so a rewrite can't stick.
+  applyClockQuestions(contentData)
+  contentData = applyClockQuestions(stripAnswerLeaks(await validateAndCorrect(plan, contentData)))
 
   const slug = slugify(plan.setTitle)
   const date = new Date().toISOString().split('T')[0]

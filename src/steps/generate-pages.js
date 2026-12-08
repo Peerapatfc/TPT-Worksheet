@@ -7,6 +7,8 @@ import { recordUsage } from '../lib/cost-tracker.js'
 import { addReviewNote } from '../lib/review-notes.js'
 import { answerKeySvg, renderSvg } from '../lib/svg-templates.js'
 import { validateChart } from '../lib/chart-page.js'
+import { clockPageSvg, validateClock } from '../lib/clock-page.js'
+import { textPageSvg } from '../lib/text-page.js'
 import { renderChartPageSvg } from '../lib/layout/chart.js'
 import { useHybridCover, renderHybridCover, renderTextCover } from '../lib/hybrid-cover.js'
 import { renderHybridPage } from '../lib/hybrid-page.js'
@@ -50,6 +52,23 @@ const TYPE_STYLE = {
 export const isChartPage = (page) =>
   (page.type === 'worksheet' || page.type === 'activity') && !!page.content?.chart && validateChart(page.content.chart).length === 0
 
+/** Clock pages (valid structured clock) are drawn by code, not gpt-image-2. Pure. */
+export const isClockPage = (page) =>
+  (page.type === 'worksheet' || page.type === 'activity') && !!page.content?.clock && validateClock(page.content.clock).length === 0
+
+/**
+ * Text pages (WORKSHEET_RENDERER=code): every remaining worksheet/activity page that
+ * has questions is drawn by code — free, exact text, no illustration. Pure.
+ */
+export const isTextPage = (page, renderer = process.env.WORKSHEET_RENDERER) =>
+  renderer === 'code' && (page.type === 'worksheet' || page.type === 'activity') && (page.content?.questions?.length ?? 0) > 0
+
+/**
+ * Text pages apply only when the hybrid layout engine (PAGE_RENDERER=hybrid|hybrid-only)
+ * is off — that engine already draws question pages by code, with art. Pure.
+ */
+const useTextPage = (page, env) => !isHybridRenderer(env) && isTextPage(page, env.WORKSHEET_RENDERER)
+
 /**
  * Which renderer draws a page. Answer keys, chart pages and the cover keep their
  * own renderers; worksheet/activity pages go to the hybrid layout engine with
@@ -62,6 +81,7 @@ export const isChartPage = (page) =>
 export function routePage(page, env = process.env) {
   if (page.type === 'answer_key') return { route: 'answer_key' }
   if (isChartPage(page)) return { route: 'chart' }
+  if (isClockPage(page)) return { route: 'clock' }
   if (page.type === 'cover') return { route: 'cover' }
   if (!isHybridRenderer(env)) return { route: 'legacy' }
   const own = structuredRoute(page)
@@ -127,7 +147,7 @@ export async function generatePages(plan, { env = process.env } = {}) {
   const illustrations = isHybridRenderer(env)
     ? createIllustrationProvider({ concurrency: readConcurrency(env, 'ILLUSTRATION_CONCURRENCY', 2) })
     : null
-  const aiPages = plan.pages.filter(p => p.type !== 'answer_key' && !isChartPage(p))
+  const aiPages = plan.pages.filter(p => p.type !== 'answer_key' && !isChartPage(p) && !isClockPage(p) && !useTextPage(p, env))
   const generated = await mapWithConcurrency(aiPages, concurrency, page =>
     page.type === 'cover' ? generateCoverPage(plan, page, { env }) : generateWorksheetPage(plan, page, { env, illustrations }))
 
@@ -137,9 +157,19 @@ export async function generatePages(plan, { env = process.env } = {}) {
   const keyPlan = { ...plan, pages: plan.pages.map(p => (printed.has(p.pageNum) ? { ...p, content: printed.get(p.pageNum).content } : p)) }
   let next = 0
   return Promise.all(plan.pages.map(async page => {
+    if (isClockPage(page)) {
+      const buffer = await renderSvg(clockPageSvg(plan, page))
+      console.log(`Rendered clock page ${page.pageNum}/${plan.pageCount}: ${page.filename}`)
+      return { ...page, buffer }
+    }
     if (isChartPage(page)) {
       const buffer = await renderSvg(renderChartPageSvg(plan, page))
       console.log(`Rendered chart page ${page.pageNum}/${plan.pageCount}: ${page.filename} (${page.content.chart.type})`)
+      return { ...page, buffer }
+    }
+    if (useTextPage(page, env)) {
+      const buffer = await renderSvg(textPageSvg(plan, page))
+      console.log(`Rendered text page ${page.pageNum}/${plan.pageCount}: ${page.filename}`)
       return { ...page, buffer }
     }
     if (page.type !== 'answer_key') return generated[next++]

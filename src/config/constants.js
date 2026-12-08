@@ -57,4 +57,6 @@ export const PRICING = {
   'gemini-3.5-flash-lite': { input: 0, output: 0 },
   // Billed in neurons (~96/image) inside the Workers AI free allocation; calls are counted, USD 0.
   '@cf/black-forest-labs/flux-1-schnell': { input: 0, output: 0 },
+  // Groq daily-quota fallback (src/llm/fallback.js): Workers AI free allocation, USD 0.
+  '@cf/openai/gpt-oss-120b': { input: 0, output: 0 },
 }

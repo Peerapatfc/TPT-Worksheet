@@ -1,4 +1,4 @@
-import { openai, groq } from '../llm/clients.js'
+import { openai, groqWithFallback } from '../llm/clients.js'
 import { MODELS } from '../config/constants.js'
 import { isHybridOnly } from '../config/renderer.js'
 
@@ -17,7 +17,7 @@ import { isHybridOnly } from '../config/renderer.js'
  */
 export function resolveBrainstormProvider(env = process.env, { warn = console.warn } = {}) {
   const raw = (env.BRAINSTORM_PROVIDER ?? '').trim().toLowerCase()
-  const groqProvider = { provider: 'groq', model: MODELS.brainstormGroq, maxTokens: 16000, label: 'Groq brainstorm', getClient: groq }
+  const groqProvider = { provider: 'groq', model: MODELS.brainstormGroq, maxTokens: 16000, label: 'Groq brainstorm', getClient: groqWithFallback }
   if (raw === 'groq') return groqProvider
   if (isHybridOnly(env)) {
     if (raw !== '') warn(`BRAINSTORM_PROVIDER="${raw}" ignored: PAGE_RENDERER=hybrid-only never calls OpenAI — using groq`)

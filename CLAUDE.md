@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Daily GitHub Actions pipeline that generates printable worksheet SETs for Teachers Pay Teachers (TPT). One set per day, auto-uploaded to Google Drive, notified via Telegram.
+Pipeline that generates printable worksheet SETs for Teachers Pay Teachers (TPT), split in two phases: a daily **plan** (a Claude scheduled task runs `npm run plan` → `plans/*.json`, which a human reviews and edits) and a **render** (`npm run render -- <plan>` draws the images, builds PDFs, uploads to Google Drive, saves history and notifies via Telegram). `npm start` still runs both in one go.
 
 ## Stack
 
@@ -21,7 +21,8 @@ Daily GitHub Actions pipeline that generates printable worksheet SETs for Teache
 | Topic history | Supabase (`@supabase/supabase-js`) |
 | Notifications | Telegram Bot API (native fetch) |
 | Unit tests | vitest (pure-logic suite under `test/`) |
-| CI/CD | GitHub Actions cron `0 0 * * *` (+ `test.yml` on push/PR) |
+| Scheduling | Claude scheduled task `tpt-daily-plan` (daily, runs `npm run plan`); GitHub `daily-worksheets.yml` is manual (`workflow_dispatch`, full pipeline) — its cron was removed. `test.yml` runs on push/PR |
+| Free LLM fallback | Cloudflare Workers AI `@cf/openai/gpt-oss-120b` (OpenAI-compatible endpoint, 10k neurons/day) |
 
 > Model identifiers are centralized in `src/config/constants.js` (`MODELS`).
 
@@ -31,6 +32,9 @@ Daily GitHub Actions pipeline that generates printable worksheet SETs for Teache
 - **Layered module layout** — library code lives under `src/` (`config/`, `llm/`, `lib/`, `steps/`); `scripts/` holds only thin entry points (`pipeline.js`, `test-plan.js`, `create-issue.js`) plus local-only helpers. CI still invokes `node scripts/pipeline.js`, so entry-point paths are stable.
 - **Two LLM providers** — text brainstorm + vision QA run on OpenAI; Q&A content generation + recheck run on **Groq** (`openai/gpt-oss-120b`; `llama-3.3-70b-versatile` was retired 2026-08-16) via the OpenAI-compatible endpoint. Clients are lazy singletons in `src/llm/clients.js` (`openai()`, `groq()`).
 - **Brainstorm provider is switchable** — `BRAINSTORM_PROVIDER=groq` runs brainstorm on Groq `openai/gpt-oss-120b` (free tier, `MODELS.brainstormGroq`) instead of OpenAI gpt-4o; unset/`openai` is the default and unknown values fall back to openai with a warning (`resolveBrainstormProvider`, `src/lib/brainstorm-provider.js`). Same prompt, schema, forced tool call and `validate()` retry loop; Groq gets `max_tokens` 16000 because gpt-oss reasoning tokens count toward it, and retries echo only `role/content/tool_calls` (not Groq's `reasoning` field). Cost is recorded under whichever model ran. Compare `npm run test:plan` (and `npm run eval`) on both providers before switching CI.
+- **Plan / render split** — `runPlan()` (`scripts/plan.js`, `npm run plan`) does market check → brainstorm → Q&A and writes `plans/{date}_{slug}.json` (`{ plan, runDate, packageType }`, gitignored via `*.json`); no image spend, no Drive/Supabase writes, so topic history is only saved by render. `runRender(file)` (`scripts/render.js`) validates every worksheet/activity page still has questions, then runs images → PDFs → Drive → history → Telegram. Users edit the plan file between the two. The scheduled task must run `npm run plan` with the sandbox disabled (DNS is blocked) and `BRAINSTORM_PROVIDER=groq` (free).
+- **Groq daily-quota fallback** — a Groq 429 whose message says per-day/TPD goes straight to Cloudflare Workers AI (`src/llm/fallback.js`, `groqWithFallback()` in `clients.js`) instead of retrying; per-minute 429s still use `withRetry`. It wraps `groq()`, so with `GROQ_FALLBACK=gemini` Gemini answers first and Cloudflare only sees a daily 429 that Gemini did not absorb; the wrapper forwards `createOnGemini` and tags `servedBy` (`@cf/openai/gpt-oss-120b`) for cost/review notes. Also used by hybrid content. Used by Q&A, recheck and Groq brainstorm, NOT by market-check (its `browser_search` tool is Groq-only). Workers AI ignores a forced `tool_choice` object and honors `'required'` only sometimes, so the fallback sends `response_format: json_schema` built from the tool's parameters and wraps the JSON back into a `tool_calls` entry. Needs `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN`. Groq free tier is 200k tokens/day and market-check alone costs 85–150k, so repeated test runs exhaust it.
+- **Clock pages are drawn by code** — `src/lib/clock-page.js`: Groq returns a structured `clock` (2–6 clocks, hour 1–12, minute 0/15/30/45) for "what time does the clock show?" pages; code draws the faces and hands and **writes the questions and answers itself** (`applyClockQuestions`, run before and after the recheck so it can never rewrite them). Invalid clock → dropped, page falls back to gpt-image-2. Same idea as chart pages; more types (number line, ten frame, fractions) can follow the pattern. Unverified: whether Groq actually picks `clock` on a time-themed set, and `npm run eval` has not been run for this prompt change.
 - **Gemini fallback for Groq (opt-in)** — with `GROQ_FALLBACK=gemini` and `GEMINI_API_KEY` set, `groq()` returns a wrapped client (`src/llm/groq-fallback.js`): when a Groq call fails with the **daily** 429 (`isDailyLimitExhausted`, TPD/RPD), the same request is replayed on Gemini's OpenAI-compatible endpoint (`MODELS.groqFallbackGemini`, `gemini-3.5-flash-lite`) and every later Groq call in the process goes straight to Gemini (one `warn`). Per-minute 429s, 400s and other errors are untouched; requests with a built-in tool (market-check's `browser_search`) are never replayed, so its fail-open path applies. The replay swaps the model, drops Groq-only params (`reasoning_effort`, `reasoning_format`, `include_reasoning`, message `reasoning`) and caps `max_tokens` at 16000; each Gemini call has a 60s timeout and up to 2 retries on 503/429/timeout (Flash-lite still 503s under "high demand"; bigger Flash models were unusable), then throws a status-less error so `withRetry` does not multiply attempts. Usage is recorded under the Gemini model (`result.servedBy`, PRICING 0). Free-tier limits are unknown and **free-tier prompts may be used by Google for training** (acceptable here: no user data). Default off; not yet eval-compared against Groq.
 - **Forced tool call for structured JSON** — `tool_choice: {type:'function', function:{name:'...'}}` reliably forces structured output. The single-shot pattern is wrapped in `src/llm/tool-call.js` (`callTool`); brainstorm keeps a bespoke multi-turn validation-retry loop. Parse with `JSON.parse(toolCall.function.arguments)`.
 - **Shared retry** — `src/llm/with-retry.js` (`withRetry`) retries 429/500/503 with exponential backoff. One implementation, used by every API call site. A 429 for exhausted OpenAI credits (`isQuotaExhausted`) or a Groq **daily** limit (`isDailyLimitExhausted`: "tokens per day (TPD)" / "requests per day (RPD)") is thrown at once — the free tier's 200k tokens/day window cannot reset within the ≤60s waits; per-minute 429s (TPM/RPM) are still retried with the server's hint.
@@ -75,6 +79,8 @@ Daily GitHub Actions pipeline that generates printable worksheet SETs for Teache
 ```
 scripts/                  entry points only
   pipeline.js             CI entry — imports src/run-pipeline.js
+  plan.js                 schedule entry — plan phase only → plans/*.json
+  render.js               render phase — draws a saved plan file
   test-plan.js            dry-run entry (brainstorm + content)
   create-issue.js         opens a GitHub Issue on pipeline failure
   eval.js                 live regression eval of the validator + Groq recheck (eval/cases.json)
@@ -91,6 +97,7 @@ src/
     with-retry.js         withRetry (429/500/503 backoff)
     tool-call.js          callTool (forced single tool call + JSON parse)
     groq-fallback.js      opt-in Gemini replay after Groq's daily limit (GROQ_FALLBACK=gemini)
+    fallback.js           Groq daily-quota → Cloudflare Workers AI fallback (groqWithFallback)
     flux.js               Cloudflare Workers AI FLUX.1 schnell (generateIllustration)
   lib/
     slugify.js  source-pages.js  markdown.js  logger.js
@@ -100,6 +107,8 @@ src/
     hybrid-cover.js       hybrid cover: FLUX prompt derivation, illustration masking, render; text-only cover + code marketing cover (hybrid-only)
     hybrid-only.js        PAGE_RENDERER=hybrid-only page fallbacks (never OpenAI, never throws)
     chart-page.js         code-drawn chart pages: pictograph / bar / table + questions
+    clock-page.js         code-drawn analog clock pages; questions/answers derived from the clocks
+    text-page.js          code-drawn text worksheet pages (WORKSHEET_RENDERER=code)
     hybrid-page.js        PAGE_RENDERER flag + renderHybridPage (layout + FLUX spot, fail-open)
     illustrations.js      page FLUX subject/prompt derivation + per-run cached, bounded provider
     fonts.js              bundled Nunito: fontconfig/Pango env + TTF advance widths
@@ -151,9 +160,10 @@ eval/                     live eval cases (cases.json) + fixture images from rea
 | `PAGE_CONCURRENCY` | generate-pages — pages generated in parallel (default: `1`) |
 | `COVER_RENDERER` | generate-pages — `hybrid` = FLUX illustration + code-drawn cover text (needs the two Cloudflare vars); anything else/empty = gpt-image-2 cover |
 | `PAGE_RENDERER` | generate-content + generate-pages — `hybrid` = Groq writes structured layout specs (no imageSpec) and worksheet/activity pages are code-drawn + FLUX spots (pages without a valid layout fall back to legacy content → classifier or gpt-image-2); `hybrid-only` = zero-OpenAI run (every page, the cover and the marketing cover by code + FLUX, brainstorm on Groq, no vision QA; `openai()` throws); unset/empty/`openai` = imageSpec content + gpt-image-2 (default, unchanged); unknown → openai + warning |
+| `WORKSHEET_RENDERER` | generate-pages — `code` = worksheet/activity pages with questions drawn by code (`src/lib/text-page.js`, no illustration); ignored when `PAGE_RENDERER` is hybrid/hybrid-only |
 | `ILLUSTRATION_CONCURRENCY` | generate-pages (hybrid pages) — concurrent FLUX calls (default: `2`) |
-| `CLOUDFLARE_ACCOUNT_ID` | flux.js — Cloudflare account for Workers AI (hybrid cover / pages) |
-| `CLOUDFLARE_API_TOKEN` | flux.js — Workers AI API token (hybrid cover / pages) |
+| `CLOUDFLARE_ACCOUNT_ID` | flux.js + fallback.js — Cloudflare account for Workers AI (hybrid cover / pages, Groq daily-quota fallback) |
+| `CLOUDFLARE_API_TOKEN` | flux.js + fallback.js — Workers AI API token (hybrid cover / pages, Groq daily-quota fallback) |
 | `MARKET_CHECK` | run-pipeline — `auto` (default/unset: search on `MARKET_CHECK_SEARCH_DAY`, light otherwise) \| `search` \| `light` \| `off`; unknown → auto + warning |
 | `MARKET_CHECK_SEARCH_DAY` | run-pipeline — UTC weekday (0=Sun … 6=Sat, default `1`) on which `auto` runs the browser_search check |
 | `RECHECK_CONCURRENCY` | generate-content — Q&A recheck chunks in parallel (default: `1`; raise only on a paid Groq tier) |
@@ -196,6 +206,8 @@ cp .env.example .env   # fill all values
 npm install
 npm test                            # unit tests (no API keys needed)
 npm run test:plan                   # dry-run: brainstorm + content only
+npm run plan                        # plan phase → plans/*.json (what the scheduled task runs)
+npm run render -- plans/<file>.json # draw + publish a (possibly edited) plan
 npm run eval                        # live LLM regression eval (~$0.11; run before changing a prompt)
 npm run eval:hybrid                 # Groq-only eval of the hybrid content step (free; ~120k of the 200k/day Groq tokens)
 npm run render:samples              # one PNG per hybrid layout → samples-out/ (stub art; --flux for live FLUX, free)
