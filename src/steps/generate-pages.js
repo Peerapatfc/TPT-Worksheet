@@ -8,6 +8,7 @@ import { addReviewNote } from '../lib/review-notes.js'
 import { answerKeySvg, renderSvg } from '../lib/svg-templates.js'
 import { chartPageSvg, validateChart } from '../lib/chart-page.js'
 import { clockPageSvg, validateClock } from '../lib/clock-page.js'
+import { textPageSvg } from '../lib/text-page.js'
 import { useHybridCover, renderHybridCover } from '../lib/hybrid-cover.js'
 import { validatePage } from './validate-page.js'
 import { reconcilePageContent } from './reconcile-content.js'
@@ -45,7 +46,14 @@ export const isChartPage = (page) =>
 export const isClockPage = (page) =>
   (page.type === 'worksheet' || page.type === 'activity') && !!page.content?.clock && validateClock(page.content.clock).length === 0
 
-const isCodeDrawn = (page) => isChartPage(page) || isClockPage(page)
+/**
+ * Text pages (WORKSHEET_RENDERER=code): every remaining worksheet/activity page that
+ * has questions is drawn by code — free, exact text, no illustration. Pure.
+ */
+export const isTextPage = (page, renderer = process.env.WORKSHEET_RENDERER) =>
+  renderer === 'code' && (page.type === 'worksheet' || page.type === 'activity') && (page.content?.questions?.length ?? 0) > 0
+
+const isCodeDrawn = (page) => isChartPage(page) || isClockPage(page) || isTextPage(page)
 
 export async function generatePages(plan) {
   const concurrency = parseInt(process.env.PAGE_CONCURRENCY ?? '1', 10) || 1
@@ -63,6 +71,11 @@ export async function generatePages(plan) {
     if (isChartPage(page)) {
       const buffer = await renderSvg(chartPageSvg(plan, page))
       console.log(`Rendered chart page ${page.pageNum}/${plan.pageCount}: ${page.filename} (${page.content.chart.type})`)
+      return { ...page, buffer }
+    }
+    if (isTextPage(page)) {
+      const buffer = await renderSvg(textPageSvg(plan, page))
+      console.log(`Rendered text page ${page.pageNum}/${plan.pageCount}: ${page.filename}`)
       return { ...page, buffer }
     }
     if (page.type !== 'answer_key') return generated[next++]

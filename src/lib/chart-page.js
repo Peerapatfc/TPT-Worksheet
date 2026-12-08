@@ -174,13 +174,14 @@ const DRAW = { pictograph, bar, table }
 
 // ---- questions with answer lines --------------------------------------------
 
-function layoutQuestions(questions, scale, width) {
+export function layoutQuestions(questions, scale, width) {
   const size = 27 * scale
   const indent = 52 * scale
   const items = []
   let y = 0
   for (const q of questions) {
-    const lines = wrapText(q.question, width - indent, size)
+    // A newline in the question text starts a new line (e.g. multiple-choice options).
+    const lines = String(q.question).split('\n').flatMap(part => wrapText(part, width - indent, size))
     y += size * 1.2
     items.push({ kind: 'num', y, text: `${q.num}.`, size })
     lines.forEach((l, i) => items.push({ kind: 'q', y: y + i * size * 1.25, text: l, size, indent }))
