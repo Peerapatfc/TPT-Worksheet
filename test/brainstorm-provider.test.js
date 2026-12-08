@@ -3,6 +3,7 @@ import { resolveBrainstormProvider } from '../src/lib/brainstorm-provider.js'
 import { brainstorm } from '../src/steps/brainstorm.js'
 import { MODELS } from '../src/config/constants.js'
 import { resetUsage, costSummary } from '../src/lib/cost-tracker.js'
+import { resetReviewNotes, reviewNotes } from '../src/lib/review-notes.js'
 
 describe('resolveBrainstormProvider', () => {
   it('defaults to openai gpt-4o when unset', () => {
@@ -96,5 +97,85 @@ describe('brainstorm — provider wiring', () => {
     expect(assistant).not.toHaveProperty('reasoning')
     expect(assistant.tool_calls).toHaveLength(1)
     expect(retryMessages.at(-1)).toMatchObject({ role: 'tool', content: expect.stringMatching(/Validation failed/) })
+  })
+})
+
+// The 400 Groq returns when gpt-oss writes prose instead of calling the forced tool.
+function toolUseFailed() {
+  const err = new Error('400 Tool choice is required, but model did not call a tool')
+  err.status = 400
+  err.code = 'tool_use_failed'
+  err.error = { message: 'Tool choice is required, but model did not call a tool', type: 'invalid_request_error', code: 'tool_use_failed' }
+  return err
+}
+
+function planResponse(plan, servedBy) {
+  const res = {
+    usage: { prompt_tokens: 100, completion_tokens: 50 },
+    choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_x', type: 'function', function: { name: 'generate_worksheet_plan', arguments: JSON.stringify(plan) } }] } }],
+  }
+  if (servedBy) Object.defineProperty(res, 'servedBy', { value: servedBy, enumerable: false })
+  return res
+}
+
+describe('brainstorm — Groq 400 tool_use_failed', () => {
+  const env = { BRAINSTORM_PROVIDER: 'groq' }
+  beforeEach(() => { resetUsage(); resetReviewNotes(); vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+
+  it('resends the same request after a tool_use_failed and succeeds without the fallback', async () => {
+    const create = vi.fn().mockRejectedValueOnce(toolUseFailed()).mockResolvedValueOnce(planResponse(validPlan()))
+    const createOnGemini = vi.fn()
+    const plan = await brainstorm('Grade 1', 30, [], 'small', 'May', { client: { chat: { completions: { create, createOnGemini } } }, env })
+    expect(plan.setTitle).toBe('Apple Addition')
+    expect(create).toHaveBeenCalledTimes(2)
+    expect(create.mock.calls[1][0]).toEqual(create.mock.calls[0][0])
+    expect(create.mock.calls[1][0].messages).toHaveLength(1)
+    expect(createOnGemini).not.toHaveBeenCalled()
+  })
+
+  it('does not spend the validate() retry budget on tool_use_failed', async () => {
+    // 2 tool_use_failed, then 3 invalid plans, then a valid one: within both budgets.
+    const create = vi.fn()
+      .mockRejectedValueOnce(toolUseFailed())
+      .mockRejectedValueOnce(toolUseFailed())
+      .mockResolvedValueOnce(planResponse(validPlan({ setTitle: '' })))
+      .mockResolvedValueOnce(planResponse(validPlan({ setTitle: '' })))
+      .mockResolvedValueOnce(planResponse(validPlan({ setTitle: '' })))
+      .mockResolvedValueOnce(planResponse(validPlan()))
+    const plan = await brainstorm('Grade 1', 30, [], 'small', 'May', { client: { chat: { completions: { create } } }, env })
+    expect(plan.setTitle).toBe('Apple Addition')
+    expect(create).toHaveBeenCalledTimes(6)
+  })
+
+  it('runs the call on the Gemini fallback when tool_use_failed persists and records cost under Gemini', async () => {
+    const create = vi.fn().mockRejectedValue(toolUseFailed())
+    const createOnGemini = vi.fn().mockResolvedValue(planResponse(validPlan(), MODELS.groqFallbackGemini))
+    const plan = await brainstorm('Grade 1', 30, [], 'small', 'May', { client: { chat: { completions: { create, createOnGemini } } }, env })
+    expect(plan.setTitle).toBe('Apple Addition')
+    expect(create).toHaveBeenCalledTimes(3)
+    expect(createOnGemini).toHaveBeenCalledOnce()
+    expect(createOnGemini.mock.calls[0][0]).toEqual(create.mock.calls[0][0])
+    expect(JSON.stringify(costSummary())).toContain(MODELS.groqFallbackGemini)
+    // One note only: the tool_use_failed replay note, not also the generic servedBy note.
+    const notes = reviewNotes().filter(n => n.kind === 'fallback')
+    expect(notes).toHaveLength(1)
+    expect(notes[0].message).toMatch(/^Brainstorm ran on Gemini: Groq returned 400 tool_use_failed/)
+  })
+
+  it('throws the 400 when tool_use_failed persists and no fallback is configured', async () => {
+    const create = vi.fn().mockRejectedValue(toolUseFailed())
+    await expect(brainstorm('Grade 1', 30, [], 'small', 'May', { client: { chat: { completions: { create } } }, env }))
+      .rejects.toMatchObject({ status: 400, code: 'tool_use_failed' })
+    expect(create).toHaveBeenCalledTimes(3)
+  })
+
+  it('fails fast on any other 400 (no retry, no fallback)', async () => {
+    const bad = Object.assign(new Error('400 Invalid parameter: max_tokens'), { status: 400, code: 'invalid_request_error' })
+    const create = vi.fn().mockRejectedValue(bad)
+    const createOnGemini = vi.fn()
+    await expect(brainstorm('Grade 1', 30, [], 'small', 'May', { client: { chat: { completions: { create, createOnGemini } } }, env }))
+      .rejects.toBe(bad)
+    expect(create).toHaveBeenCalledOnce()
+    expect(createOnGemini).not.toHaveBeenCalled()
   })
 })

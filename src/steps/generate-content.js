@@ -9,6 +9,8 @@ import { addReviewNote } from '../lib/review-notes.js'
 import { quotesMissingFromSpec } from '../lib/spec-consistency.js'
 import { validateChart, repairChart, CHART_TYPES, CHART_ICONS, CHART_LIMITS } from '../lib/chart-page.js'
 import { validateClock, clockQuestions, CLOCK_MINUTES, CLOCK_LIMITS } from '../lib/clock-page.js'
+import { isHybridRenderer } from '../config/renderer.js'
+import { generateHybridContent } from './hybrid-content.js'
 
 const contentTool = {
   type: 'function',
@@ -130,7 +132,7 @@ const validateTool = {
   },
 }
 
-async function fetchContent(plan, contentPages) {
+export async function fetchContent(plan, contentPages) {
   const pageDescriptions = contentPages
     .map(p => `- Page ${p.pageNum} (${p.type}): ${p.imagePrompt}`)
     .join('\n')
@@ -256,6 +258,11 @@ export function validateSchema(contentData, contentPages, packageType = 'small')
     }
     if (content.chart) {
       for (const issue of validateChart(content.chart)) issues.push(`page ${page.pageNum} ${issue}`)
+      // A chart page is drawn by code with no options under its questions.
+      for (const q of content.questions) {
+        const issue = noPrintedOptionsIssue(q.question, q.answer)
+        if (issue) issues.push(`page ${page.pageNum} q${q.num} ${issue}`)
+      }
     }
   }
 
@@ -275,6 +282,24 @@ const OPEN_ENDED_QUESTION = new RegExp([
 /** True if a question depends on the student's own work or experience. Pure — exported for unit testing. */
 export function isOpenEndedQuestion(question) {
   return OPEN_ENDED_QUESTION.test(question ?? '')
+}
+
+// A question that only works with printed options ("Which statement is true?"), or
+// an option letter as the answer. Chart, questions and table pages print no options,
+// so the answer key would name a letter for a question with nothing to choose from.
+const CHOICE_STEM = /\bwhich (?:of the following|of these|statements?|sentences?|options?|choices?|answers?) (?:is|are|shows?|matches|describes?|tells?)\b|\b(?:choose|circle|select|pick|mark) the (?:correct|best|right|true|false) (?:answer|option|choice|statement|sentence)\b|\b(?:true|false) statement\b|\boption [A-D]\b/i
+const LETTER_ANSWER = /^\s*\(?[A-Da-d]\)?[.)]?\s*$/
+
+/**
+ * Issue text if a question on a page that prints NO options needs them: a stem that
+ * picks among unprinted choices, or a bare option letter as the answer (allowed only
+ * when the question asks about a letter). null = fine. Pure — exported for testing.
+ */
+export function noPrintedOptionsIssue(question, answer) {
+  const q = String(question ?? '')
+  if (CHOICE_STEM.test(q)) return `picks among options that are not printed ("${q.slice(0, 60)}") — this layout prints no options: ask a short-answer question whose answer is a value or word read from the page`
+  if (LETTER_ANSWER.test(String(answer ?? '')) && !/\bletters?\b/i.test(q)) return `answer "${String(answer).trim()}" is an option letter but this layout prints no options — the answer must be the value or word itself`
+  return null
 }
 
 /** True for a validateSchema issue about a blank answer. Pure — exported for unit testing. */
@@ -520,6 +545,8 @@ export function applyClockQuestions(contentData) {
 export async function generateContent(plan) {
   const contentPages = plan.pages.filter(p => p.type === 'worksheet' || p.type === 'activity')
   if (contentPages.length === 0) return plan
+  // PAGE_RENDERER=hybrid / hybrid-only: structured layout specs instead of imageSpec (hybrid-content.js).
+  if (isHybridRenderer()) return generateContentHybrid(plan, contentPages)
 
   const MAX_RETRIES = 2
   let contentData = null
@@ -575,4 +602,45 @@ export async function generateContent(plan) {
   })
 
   return { ...plan, pages: updatedPages }
+}
+
+/**
+ * Legacy content (imageSpec + questions, the prompt above) for the hybrid pages that
+ * never produced a valid layout: same attempts, chart repair, schema check, recheck
+ * and answer-leak strip as generateContent. Returns [{ pageNum, ...content }] —
+ * empty when Groq returns nothing (those pages render from their imagePrompt).
+ */
+export async function legacyContentForPages(plan, pages) {
+  let best = null
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const candidate = await fetchContent(plan, pages)
+    if (!candidate) continue
+    const repairNotes = repairCharts(candidate)
+    const issues = validateSchema(candidate, pages, plan.packageType)
+    if (!best || issues.length < best.issues.length) best = { data: candidate, issues, repairNotes }
+    if (issues.length === 0) break
+  }
+  if (!best) return []
+  best.repairNotes.forEach(m => addReviewNote('chart_repaired', m))
+  if (best.issues.length) addReviewNote('fallback', `legacy Q&A content still had schema issues: ${best.issues.join(', ')}`)
+  const wanted = new Set(pages.map(p => p.pageNum))
+  best.data.pages = best.data.pages.filter(p => wanted.has(p.pageNum) && p.questions?.length && p.questions.every(q => String(q.answer ?? '').trim()))
+  return stripAnswerLeaks(await validateAndCorrect(plan, best.data)).pages
+}
+
+/** generateContent for PAGE_RENDERER=hybrid. Deps injectable for tests. */
+export async function generateContentHybrid(plan, contentPages, deps = {}) {
+  const contentMap = await generateHybridContent(plan, contentPages, { legacy: legacyContentForPages, ...deps })
+  if (contentMap.size === 0) throw new Error('Q&A generation failed: no hybrid or legacy content for any page')
+
+  const slug = slugify(plan.setTitle)
+  const date = new Date().toISOString().split('T')[0]
+  try {
+    mkdirSync(join('logs'), { recursive: true })
+    writeFileSync(join('logs', `content-${date}-${slug}.json`), JSON.stringify({ pages: [...contentMap].map(([pageNum, c]) => ({ pageNum, ...c })) }, null, 2))
+    console.log(`Content saved: logs/content-${date}-${slug}.json`)
+  } catch (err) {
+    console.warn(`generateContent: failed to save JSON (${err.message})`)
+  }
+  return { ...plan, pages: plan.pages.map(page => (contentMap.has(page.pageNum) ? { ...page, content: contentMap.get(page.pageNum) } : page)) }
 }

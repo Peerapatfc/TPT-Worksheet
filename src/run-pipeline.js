@@ -1,11 +1,11 @@
-import { brainstorm } from './steps/brainstorm.js'
+import { brainstorm, sanitizeListingClaims } from './steps/brainstorm.js'
 import { generateContent } from './steps/generate-content.js'
 import { generatePages } from './steps/generate-pages.js'
 import { generateMarketingSlides } from './steps/generate-marketing-slides.js'
 import { convertPdfs } from './steps/convert-pdf.js'
 import { uploadDrive, checkGoogleToken } from './steps/upload-drive.js'
 import { notifyTelegram, notifySkip } from './steps/notify-telegram.js'
-import { marketCheck, isMarketCheckEnabled } from './steps/market-check.js'
+import { marketCheck, resolveMarketCheckMode } from './steps/market-check.js'
 import { readTopicHistory, saveTopicEntry } from './steps/topic-history.js'
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { appendLog } from './lib/logger.js'
@@ -13,6 +13,7 @@ import { slugify } from './lib/slugify.js'
 import { getPackageType } from './lib/package-type.js'
 import { costSummary } from './lib/cost-tracker.js'
 import { addReviewNote, reviewNotes, buildReviewMessage } from './lib/review-notes.js'
+import { pageRenderer, isHybridOnly } from './config/renderer.js'
 
 /**
  * Full daily pipeline: history → brainstorm → content → images (+ marketing) →
@@ -79,14 +80,16 @@ async function planPhase() {
   const runDate = new Date().toISOString().split('T')[0]
   const start = Date.now()
   const packageType = getPackageType()
-  appendLog({ step: 'start', status: 'ok', packageType })
+  appendLog({ step: 'start', status: 'ok', packageType, pageRenderer: pageRenderer() })
+  if (isHybridOnly()) console.log('PAGE_RENDERER=hybrid-only: zero-OpenAI run (Groq + FLUX + code-rendered pages; OPENAI_API_KEY not needed)')
 
   const history = await readTopicHistory()
   appendLog({ step: 'load_history', status: 'ok', count: history.length })
 
-  if (isMarketCheckEnabled()) {
-    const decision = await marketCheck({ date: runDate, packageType, history })
-    appendLog({ step: 'market_check', status: decision.generate ? 'ok' : 'skip', checked: decision.checked, reason: decision.reason, evidence: decision.evidence })
+  const marketCheckMode = resolveMarketCheckMode()
+  if (marketCheckMode !== 'off') {
+    const decision = await marketCheck({ date: runDate, packageType, history }, { mode: marketCheckMode })
+    appendLog({ step: 'market_check', status: decision.generate ? 'ok' : 'skip', mode: decision.mode, tokens: decision.tokens, checked: decision.checked, reason: decision.reason, evidence: decision.evidence })
     if (!decision.generate) {
       // Non-essential: a failed notification must not fail a deliberately skipped run.
       try {
@@ -110,9 +113,13 @@ async function planPhase() {
   appendLog({ step: 'brainstorm', status: 'ok', topic: plan.setTitle, pageCount: plan.pageCount, packageType })
 
   const planWithContent = await generateContent(plan)
+  // The listing was written before the pages had content: drop codes/features the set lacks.
+  // planWithContent shares plan.tptListing, so the uploaded tpt-listing.txt gets the fix.
+  for (const r of sanitizeListingClaims(planWithContent)) addReviewNote('listing', r)
   // generateContent throws if Groq returns nothing; a partial result is reported here.
   const contentPages = planWithContent.pages.filter(p => p.type === 'worksheet' || p.type === 'activity')
-  const withContent = contentPages.filter(p => p.content?.questions?.length).length
+  // A hybrid colouring page (activity_art) has content but no questions.
+  const withContent = contentPages.filter(p => p.content?.questions?.length || p.content?.layout === 'activity_art').length
   if (withContent < contentPages.length) {
     addReviewNote('fallback', `${contentPages.length - withContent} of ${contentPages.length} worksheet/activity pages have no questions`)
   }
@@ -163,7 +170,10 @@ async function renderPhase({ plan: planWithContent, runDate }) {
   // failure (e.g. a network timeout to Telegram) must not fail the run.
   const notes = reviewNotes()
   appendLog({ step: 'review', count: notes.length, notes })
-  const reviewText = buildReviewMessage(plan.setTitle, notes, costSummary().totalUsd)
+  const cost = costSummary()
+  const reviewText = buildReviewMessage(plan.setTitle, notes, cost.totalUsd, undefined, {
+    hybridOnly: isHybridOnly() ? { openaiCalls: cost.openaiCalls, openaiUsd: cost.openaiUsd } : null,
+  })
   try {
     await notifyTelegram(plan, pages[0].buffer, folder.link, reviewText)
     appendLog({ step: 'telegram', status: 'ok' })

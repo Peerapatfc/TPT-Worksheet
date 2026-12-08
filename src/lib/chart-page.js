@@ -3,10 +3,13 @@
 // QA/reconcile models can't count them either (they echo the spec), so pages
 // whose questions read chart data are rendered from structured data instead.
 // The answer key is built from the same numbers, so it always matches the page.
-import { PAGE_W, pageSvg, text, wrapText, escapeXml, safeColor } from './svg-templates.js'
+import { PAGE_W, pageSvg, text, wrapText, escapeXml, safeColor, FONT } from './svg-templates.js'
 
 export const CHART_TYPES = ['pictograph', 'bar', 'table']
 export const CHART_ICONS = ['circle', 'star', 'square', 'heart', 'triangle']
+// Icons the pictograph can draw: the model-selectable ones plus 'snowflake', set by
+// fitChartIcon when the page's wording names snowflakes (not offered to the model).
+export const DRAWABLE_ICONS = [...CHART_ICONS, 'snowflake']
 export const CHART_LIMITS = {
   pictograph: { maxCategories: 6, maxValue: 12 },
   bar: { maxCategories: 6, maxValue: 20 },
@@ -53,7 +56,7 @@ export function repairChart(chart) {
 
 // ---- icons ---------------------------------------------------------------
 
-function iconSvg(shape, cx, cy, r, color) {
+export function iconSvg(shape, cx, cy, r, color) {
   const attrs = `fill="${color}" class="chart-icon"`
   switch (shape) {
     case 'square':
@@ -68,11 +71,38 @@ function iconSvg(shape, cx, cy, r, color) {
       })
       return `<polygon points="${pts.join(' ')}" ${attrs}/>`
     }
+    case 'snowflake': {
+      // Six spokes, each with a small V branch (stroked, so it stays light and simple).
+      let d = ''
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3
+        const [ux, uy] = [Math.cos(a), Math.sin(a)]
+        const [bx, by] = [cx + ux * r * 0.55, cy + uy * r * 0.55]
+        d += `M ${cx} ${cy} L ${(cx + ux * r).toFixed(1)} ${(cy + uy * r).toFixed(1)}`
+        for (const s of [-1, 1]) {
+          const b = a + s * 0.75
+          d += ` M ${bx.toFixed(1)} ${by.toFixed(1)} L ${(bx + Math.cos(b) * r * 0.35).toFixed(1)} ${(by + Math.sin(b) * r * 0.35).toFixed(1)}`
+        }
+        d += ' '
+      }
+      return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${(r * 0.22).toFixed(1)}" stroke-linecap="round" class="chart-icon"/>`
+    }
     case 'heart':
       return `<path d="M ${cx} ${cy + r * 0.85} C ${cx - r * 1.3} ${cy - r * 0.1}, ${cx - r * 0.6} ${cy - r * 1.05}, ${cx} ${cy - r * 0.35} C ${cx + r * 0.6} ${cy - r * 1.05}, ${cx + r * 1.3} ${cy - r * 0.1}, ${cx} ${cy + r * 0.85} Z" ${attrs}/>`
     default:
       return `<circle cx="${cx}" cy="${cy}" r="${r * 0.9}" ${attrs}/>`
   }
+}
+
+/**
+ * The unit word of a chart, without a key sentence the model sometimes writes
+ * into it ("Each circle = 1 item" → "item", "1 book" → "book"). Pure.
+ */
+export function chartUnit(unit) {
+  let u = String(unit ?? '').trim()
+  const eq = u.match(/=\s*(.*)$/)
+  if (eq) u = eq[1]
+  return u.replace(/^\d+\s+/, '').replace(/[.\s]+$/, '').trim()
 }
 
 // ---- charts (drawn inside the box x0..x1, y0..y1) --------------------------
@@ -81,12 +111,14 @@ const LABEL_COLOR = '#222'
 const GRID = '#cfcfcf'
 
 function pictograph(chart, color, x0, y0, x1, y1) {
-  const icon = CHART_ICONS.includes(chart.icon) ? chart.icon : 'circle'
+  const icon = DRAWABLE_ICONS.includes(chart.icon) ? chart.icon : 'circle'
   const n = chart.categories.length
   const keyH = 56
   const rowH = Math.min(92, (y1 - y0 - keyH) / n)
   const labelW = 230
-  const r = Math.min(rowH * 0.34, 24)
+  // Shrink the icons so the longest row (up to maxValue icons) stays inside x1.
+  const maxV = Math.max(1, ...chart.categories.map(c => c.value))
+  const r = Math.max(4, Math.min(rowH * 0.34, 24, ((x1 - x0 - labelW - 30) / maxV - 10) / 2))
   const step = r * 2 + 10
   let out = ''
   chart.categories.forEach((c, i) => {
@@ -101,10 +133,13 @@ function pictograph(chart, color, x0, y0, x1, y1) {
     for (let k = 0; k < c.value; k++) out += iconSvg(icon, x0 + labelW + 20 + r + k * step, cy, r, color)
   })
   const keyY = y0 + n * rowH + keyH / 2 + 4
-  const unit = chart.unit ? ` ${chart.unit}` : ''
-  out += iconSvg(icon, x0 + labelW + 20 + r, keyY, r * 0.8, color).replace('class="chart-icon"', 'class="chart-key"')
-  out += text(x0 + labelW + 20 + r * 2 + 14, keyY + 9, `= 1${unit}`, { size: 26, weight: 'bold', fill: LABEL_COLOR })
+  const u = chartUnit(chart.unit)
+  const kr = Math.max(r, 14)
+  // "Key:  Each ● = 1 item" — said once, whatever the model wrote into `unit`.
   out += text(x0, keyY + 9, 'Key:', { size: 26, weight: 'bold', fill: LABEL_COLOR })
+  out += text(x0 + labelW + 10, keyY + 9, 'Each', { size: 26, weight: 'bold', fill: LABEL_COLOR, anchor: 'end' })
+  out += iconSvg(icon, x0 + labelW + 20 + kr, keyY, kr * 0.8, color).replace('class="chart-icon"', 'class="chart-key"')
+  out += text(x0 + labelW + 20 + kr * 2 + 14, keyY + 9, `= 1${u ? ` ${u}` : ''}`, { size: 26, weight: 'bold', fill: LABEL_COLOR })
   return out
 }
 
@@ -126,8 +161,9 @@ function bar(chart, color, x0, y0, x1, y1) {
     out += `<line x1="${axisX}" y1="${y}" x2="${x1}" y2="${y}" stroke="${GRID}"/>`
     out += text(axisX - 12, y + 8, String(v), { size: 22, fill: LABEL_COLOR, anchor: 'end' })
   }
-  if (chart.unit) {
-    out += `<text x="${x0 + 14}" y="${(topY + baseY) / 2}" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-size="22" font-weight="bold" fill="${LABEL_COLOR}" text-anchor="middle" transform="rotate(-90 ${x0 + 14} ${(topY + baseY) / 2})">${escapeXml(`Number of ${chart.unit}`)}</text>`
+  const unit = chartUnit(chart.unit)
+  if (unit) {
+    out += `<text x="${x0 + 14}" y="${(topY + baseY) / 2}" font-family="${FONT}" font-size="22" font-weight="bold" fill="${LABEL_COLOR}" text-anchor="middle" transform="rotate(-90 ${x0 + 14} ${(topY + baseY) / 2})">${escapeXml(`Number of ${unit}`)}</text>`
   }
   const slot = (x1 - axisX) / n
   const barW = Math.min(110, slot * 0.6)
@@ -158,7 +194,8 @@ function table(chart, color, x0, y0, x1, y1) {
     return text(cx, y0 + rowH / 2 + 9, label, { size, weight: 'bold', fill: '#fff', anchor: 'middle' })
   }
   out += header(chart.labelHeader || 'Item', split - left, (left + split) / 2)
-  out += header(chart.valueHeader || (chart.unit ? `Number of ${chart.unit}` : 'Number'), left + w - split, (split + left + w) / 2)
+  const unit = chartUnit(chart.unit)
+  out += header(chart.valueHeader || (unit ? `Number of ${unit}` : 'Number'), left + w - split, (split + left + w) / 2)
   chart.categories.forEach((c, i) => {
     const top = y0 + (i + 1) * rowH
     out += `<rect x="${left}" y="${top}" width="${w}" height="${rowH}" fill="${i % 2 ? '#fff' : '#f4f4f4'}" stroke="${GRID}" class="chart-row"/>`
@@ -170,7 +207,20 @@ function table(chart, color, x0, y0, x1, y1) {
   return out
 }
 
-const DRAW = { pictograph, bar, table }
+export const DRAW = { pictograph, bar, table }
+
+/** Height a chart of this type takes when drawn by DRAW (box height y1 - y0). Pure. */
+export function chartBoxHeight(chart) {
+  const n = chart.categories.length
+  return {
+    table: Math.min(64, 545 / (n + 1)) * (n + 1),
+    pictograph: Math.min(92, (545 - 56) / n) * n + 56,
+    bar: 545,
+  }[chart.type]
+}
+
+/** "picture graph" / "bar graph" / "table" for the instruction. Pure. */
+export const chartNoun = (chart) => (chart.type === 'table' ? 'table' : chart.type === 'bar' ? 'bar graph' : 'picture graph')
 
 // ---- questions with answer lines --------------------------------------------
 
@@ -201,7 +251,7 @@ export function chartPageSvg(plan, page) {
   const chart = page.content.chart
   const left = 80
   const right = PAGE_W - 80
-  const noun = chart.type === 'table' ? 'table' : chart.type === 'bar' ? 'bar graph' : 'picture graph'
+  const noun = chartNoun(chart)
 
   let body = text(left, 196, `Use the ${noun} to answer the questions.`, { size: 27, weight: 'bold', fill: LABEL_COLOR })
   // Shrink a long chart title until it fits on one line (never truncate it).
@@ -209,12 +259,7 @@ export function chartPageSvg(plan, page) {
   let titleSize = 34
   while (titleSize > 20 && wrapText(title, right - left, titleSize, true).length > 1) titleSize -= 2
   body += text(PAGE_W / 2, 252, title, { size: titleSize, weight: 'bold', fill: color, anchor: 'middle' })
-  const n = chart.categories.length
-  const chartBottom = {
-    table: 285 + Math.min(64, 545 / (n + 1)) * (n + 1),
-    pictograph: 285 + Math.min(92, (545 - 56) / n) * n + 56,
-    bar: 830,
-  }[chart.type]
+  const chartBottom = 285 + chartBoxHeight(chart)
   body += DRAW[chart.type](chart, color, left, 285, right, chartBottom)
 
   const qTop = chartBottom + 30
@@ -233,4 +278,54 @@ export function chartPageSvg(plan, page) {
   }).join('')
 
   return pageSvg(plan, `Page ${page.pageNum} of ${plan.pageCount}`, body)
+}
+
+// ---- wording that must match what is drawn ---------------------------------
+
+const TYPE_WORD = { pictograph: 'Pictograph', bar: 'Bar Graph', table: 'Table' }
+const TYPE_OF_WORD = [
+  [/\b(?:picture ?graph|pictograph|picture chart)\b/gi, 'pictograph'],
+  [/\b(?:bar ?graph|bar ?chart)\b/gi, 'bar'],
+  [/\b(?:data table|tally (?:chart|table)|frequency table|table)\b/gi, 'table'],
+]
+
+/** The text with chart-type words ("Bar Graph") replaced by the type actually drawn. Pure. */
+export function fitChartTypeWords(text, type) {
+  const want = TYPE_WORD[type]
+  if (!want || !text) return text
+  let t = String(text)
+  for (const [re, kind] of TYPE_OF_WORD) if (kind !== type) t = t.replace(re, want)
+  // A bare "Graph"/"Chart" over a table is wrong; over a pictograph/bar it is fine.
+  if (type === 'table') t = t.replace(/\b(?:graph|chart)\b/gi, want)
+  return t.replace(/\b(Table|Bar Graph|Pictograph)(\s+\1)+\b/gi, '$1')
+}
+
+const ICON_NOUNS = { snowflake: 'snowflake', star: 'star', heart: 'heart', circle: 'circle', dot: 'circle', square: 'square', triangle: 'triangle' }
+const ICON_WORDING = /\b([a-z]+?)(s?)\s+icons?\b|\beach\s+([a-z]+)\s*=/gi
+
+/**
+ * Make a pictograph's wording agree with its icon. A noun the title/unit/questions
+ * name that we can draw ("snowflake icons") switches the icon; any other mismatched
+ * noun ("acorn icons") is rewritten to the drawn icon. Returns { chart, questions, changed }. Pure.
+ */
+export function fitChartIcon(chart, questions = []) {
+  if (chart?.type !== 'pictograph') return { chart, questions, changed: false }
+  const texts = [chart.title, chart.unit, ...questions.map(q => q.question)].map(v => String(v ?? ''))
+  let icon = DRAWABLE_ICONS.includes(chart.icon) ? chart.icon : 'circle'
+  for (const tx of texts) {
+    for (const m of tx.matchAll(ICON_WORDING)) {
+      const noun = ICON_NOUNS[String(m[1] ?? m[3]).toLowerCase()]
+      if (noun && noun !== icon) { icon = noun; break }
+    }
+    if (icon !== chart.icon) break
+  }
+  const fix = (tx) => (tx == null ? tx : String(tx).replace(ICON_WORDING, (all, a, pl, b) => {
+    const w = String(a ?? b)
+    if (ICON_NOUNS[w.toLowerCase()] === icon) return all
+    return b ? all.replace(b, icon) : `${icon}${pl} icon${/icons/i.test(all) ? 's' : ''}`
+  }))
+  const next = { ...chart, icon, ...(chart.title ? { title: fix(chart.title) } : {}), ...(chart.unit ? { unit: fix(chart.unit) } : {}) }
+  const qs = questions.map(q => ({ ...q, question: fix(q.question) }))
+  const changed = icon !== chart.icon || next.title !== chart.title || next.unit !== chart.unit || qs.some((q, i) => q.question !== questions[i].question)
+  return { chart: next, questions: qs, changed }
 }

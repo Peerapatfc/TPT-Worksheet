@@ -4,8 +4,9 @@
 // printed answers match the Q&A data exactly.
 import sharp from 'sharp'
 import { resolveSourceQuestions } from './source-pages.js'
+import { FONT_STACK } from './fonts.js' // also points fontconfig at the bundled font before any render
 
-const FONT = 'DejaVu Sans, Helvetica, Arial, sans-serif'
+export const FONT = FONT_STACK
 const DEFAULT_COLOR = '#1B4F8A'
 const GRAY = '#555555'
 
@@ -23,7 +24,8 @@ export const escapeXml = (s) => String(s ?? '')
   .replace(/'/g, '&apos;')
 
 /**
- * Greedy word wrap using an average-glyph-width estimate (no font metrics in Node).
+ * Greedy word wrap using a conservative average-glyph-width estimate (wider than
+ * Nunito, so lines never overflow; hybrid layouts use exact widths, layout/measure.js).
  * Words longer than a line are hard-split.
  */
 export function wrapText(text, maxWidth, fontSize, bold = false) {
@@ -95,7 +97,7 @@ function layoutAnswers(sections, scale, width) {
 export function answerKeySvg(plan, page) {
   const color = safeColor(plan.themeColor)
   const nums = page.sourcePageNums ?? (page.sourcePageNum ? [page.sourcePageNum] : [])
-  const label = nums.length ? `Answer Key (Pages ${nums.join(' & ')})` : 'Answer Key'
+  const label = nums.length ? `Answer Key (Page${nums.length > 1 ? 's' : ''} ${nums.join(' & ')})` : 'Answer Key'
   const sections = answerSections(plan, page)
 
   const left = 80
@@ -125,23 +127,39 @@ ${body}`)
 }
 
 /**
+ * Header title on one line: shrink to fit (34 → 24px); still too long → the part
+ * before " | " (TPT-style titles), else the first line with "…". It used to take
+ * the first wrapped line, cutting the 11-30 title mid-phrase. Pure.
+ */
+export function headerTitle(setTitle, maxWidth = PAGE_W - 120) {
+  const full = String(setTitle ?? '').trim()
+  const fit = (t) => { const size = fitFontSize([t], maxWidth, 34, 24); return { lines: wrapText(t, maxWidth, size, true), size } }
+  let { lines, size } = fit(full)
+  if (lines.length <= 1) return { title: lines[0] ?? '', size }
+  const head = full.split(/\s+\|\s+/)[0]
+  if (head !== full) ({ lines, size } = fit(head))
+  return { title: lines.length <= 1 ? lines[0] : `${lines[0].replace(/[\s,;:–-]+$/, '')}…`, size }
+}
+
+/**
  * Full portrait page: white background, theme-color border and header bar with
  * the set title and "{grade} | {label}" — the frame every template page shares.
  */
 export function pageSvg(plan, label, body) {
   const color = safeColor(plan.themeColor)
-  const title = wrapText(plan.setTitle, PAGE_W - 120, 34, true)[0]
+  const { title, size } = headerTitle(plan.setTitle)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${PAGE_H}" viewBox="0 0 ${PAGE_W} ${PAGE_H}">
 <rect width="100%" height="100%" fill="#fff"/>
 <rect x="14" y="14" width="${PAGE_W - 28}" height="${PAGE_H - 28}" fill="none" stroke="${color}" stroke-width="14"/>
 <rect x="21" y="21" width="${PAGE_W - 42}" height="118" fill="${color}"/>
-${text(PAGE_W / 2, 72, title, { size: 34, weight: 'bold', fill: '#fff', anchor: 'middle' })}
+${text(PAGE_W / 2, 72, title, { size, weight: 'bold', fill: '#fff', anchor: 'middle' })}
 ${text(PAGE_W / 2, 116, `${plan.gradeLevel ?? ''} | ${label}`, { size: 24, weight: 'bold', fill: '#fff', anchor: 'middle' })}
 ${body}
 </svg>`
 }
 
-// Average glyph width of DejaVu Sans Bold in em — the font the CI renderer falls back to.
+// Conservative average bold glyph width in em (Nunito Bold averages ≈ 0.5 em), so
+// text sized with it always fits. Hybrid layouts measure exactly (layout/measure.js).
 const BOLD_EM = 0.66
 
 /**
@@ -232,26 +250,96 @@ export function fitCoverTitle(title, maxWidth, { max = 96, min = 44, maxLines = 
 const sparkle = (x, y, r, fill) =>
   `<path d="M${x} ${y - r} Q${x + r * 0.18} ${y - r * 0.18} ${x + r} ${y} Q${x + r * 0.18} ${y + r * 0.18} ${x} ${y + r} Q${x - r * 0.18} ${y + r * 0.18} ${x - r} ${y} Q${x - r * 0.18} ${y - r * 0.18} ${x} ${y - r} Z" fill="${fill}"/>`
 
-const cornerDots = (color, accent) => {
+const cornerDots = (color, accent, W = PAGE_W, H = PAGE_H) => {
   const one = `${sparkle(78, 92, 26, color)}${sparkle(130, 66, 13, accent)}${`<circle cx="66" cy="150" r="9" fill="${accent}"/>`}${`<circle cx="150" cy="118" r="6" fill="${color}" opacity=".6"/>`}`
   return [
     `<g>${one}</g>`,
-    `<g transform="translate(${PAGE_W} 0) scale(-1 1)">${one}</g>`,
-    `<g transform="translate(0 ${PAGE_H}) scale(1 -1)">${one}</g>`,
-    `<g transform="translate(${PAGE_W} ${PAGE_H}) scale(-1 -1)">${one}</g>`,
+    `<g transform="translate(${W} 0) scale(-1 1)">${one}</g>`,
+    `<g transform="translate(0 ${H}) scale(1 -1)">${one}</g>`,
+    `<g transform="translate(${W} ${H}) scale(-1 -1)">${one}</g>`,
   ].join('')
+}
+
+/**
+ * Art for a cover slot: the illustration aspect-fit and centred on a soft disc; else
+ * `decor(slot)` (code-drawn motifs); else just the soft disc. Pure.
+ */
+function artInSlot(slot, illustration, soft, decor) {
+  const cx = slot.x + slot.w / 2
+  if (illustration?.href && illustration.width > 0 && illustration.height > 0) {
+    const scale = Math.min(slot.w / illustration.width, slot.h / illustration.height)
+    const w = Math.round(illustration.width * scale)
+    const h = Math.round(illustration.height * scale)
+    const ix = Math.round(cx - w / 2)
+    const iy = Math.round(slot.y + (slot.h - h) / 2)
+    return `<ellipse cx="${cx}" cy="${iy + h / 2}" rx="${w / 2 + 24}" ry="${h / 2}" fill="${soft}" opacity=".55"/>` +
+      `<image x="${ix}" y="${iy}" width="${w}" height="${h}" href="${escapeXml(illustration.href)}"/>`
+  }
+  if (decor) return decor(slot)
+  return `<ellipse cx="${cx}" cy="${slot.y + slot.h / 2}" rx="${slot.w / 2 + 20}" ry="${slot.h / 2}" fill="${soft}" opacity=".55"/>`
+}
+
+/**
+ * Square marketing cover (1024×1024) drawn by code — the zero-OpenAI replacement for
+ * the gpt-image-2 marketing cover: title, "grade | subject" line, the cover
+ * illustration (or `decor(slot)` motifs) and a theme-colour banner
+ * "No Prep Printable • Answer Key Included". All text is XML-escaped. Pure.
+ *
+ * @param {{ title: string, subtitle?: string, color?: string,
+ *   illustration?: { href: string, width: number, height: number } | null,
+ *   decor?: ((slot: { x: number, y: number, w: number, h: number }) => string) | null,
+ *   banner?: string }} opts
+ */
+export function marketingCoverSvg({ title, subtitle, color, illustration = null, decor = null, banner = 'No Prep Printable • Answer Key Included' }) {
+  const c = safeColor(color)
+  const bg = tint(c, 0.92)
+  const soft = tint(c, 0.8)
+  const accent = tint(c, 0.45)
+  const margin = 80
+  const innerW = SLIDE - margin * 2
+  const bannerH = 130
+  const bannerY = SLIDE - 16 - bannerH
+
+  const { size, lines } = fitCoverTitle(title, innerW, { max: 80, min: 40, maxLines: 2 })
+  const lineH = size * 1.1
+  const firstBase = 64 + size
+  const titleSvg = lines.map((l, i) => text(SLIDE / 2, firstBase + i * lineH, l, { size, weight: 'bold', fill: c, anchor: 'middle' })).join('')
+  let y = firstBase + (lines.length - 1) * lineH
+  let subSvg = ''
+  if (subtitle) {
+    const subSize = fitFontSize([subtitle], innerW, 34, 22)
+    y += 54
+    subSvg = text(SLIDE / 2, y, wrapText(subtitle, innerW, subSize)[0], { size: subSize, fill: '#555', anchor: 'middle', style: 'italic' })
+  }
+  const slot = { x: margin, y: y + 30, w: innerW, h: Math.max(160, bannerY - 26 - (y + 30)) }
+  const art = artInSlot(slot, illustration, soft, decor)
+  const bannerSize = fitFontSize([banner], SLIDE - 120, 40, 24)
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${SLIDE}" height="${SLIDE}" viewBox="0 0 ${SLIDE} ${SLIDE}">
+<rect width="100%" height="100%" fill="${bg}"/>
+<rect x="16" y="16" width="${SLIDE - 32}" height="${SLIDE - 32}" rx="34" fill="#fff" stroke="${c}" stroke-width="12"/>
+<rect x="30" y="30" width="${SLIDE - 60}" height="${SLIDE - 60}" rx="24" fill="none" stroke="${accent}" stroke-width="3" stroke-dasharray="3 12" stroke-linecap="round"/>
+${cornerDots(c, accent, SLIDE, SLIDE)}
+${art}
+${titleSvg}
+${subSvg}
+<path d="M16 ${bannerY} H${SLIDE - 16} V${SLIDE - 50} Q${SLIDE - 16} ${SLIDE - 16} ${SLIDE - 50} ${SLIDE - 16} H50 Q16 ${SLIDE - 16} 16 ${SLIDE - 50} Z" fill="${c}"/>
+${text(SLIDE / 2, bannerY + bannerH / 2 + bannerSize * 0.36, banner, { size: bannerSize, weight: 'bold', fill: '#fff', anchor: 'middle' })}
+</svg>`
 }
 
 /**
  * Hybrid cover page (1024×1536): code-drawn frame, title, subtitle, name line and
  * grade/page-count pill around an AI illustration (`illustration.href` is a PNG data
  * URI with transparent background; it is aspect-fit into the free area). Without an
- * illustration the slot is left as a soft tinted panel. All text is XML-escaped. Pure.
+ * illustration the slot is left as a soft tinted panel, or filled by `decor(slot)`
+ * (code-drawn motifs for the zero-OpenAI text-only cover). All text is XML-escaped. Pure.
  *
  * @param {{ title: string, subtitle?: string, gradeLabel?: string, pageCount?: number,
- *   color?: string, illustration?: { href: string, width: number, height: number } | null }} opts
+ *   color?: string, illustration?: { href: string, width: number, height: number } | null,
+ *   decor?: ((slot: { x: number, y: number, w: number, h: number }) => string) | null }} opts
  */
-export function hybridCoverSvg({ title, subtitle, gradeLabel, pageCount, color, illustration = null }) {
+export function hybridCoverSvg({ title, subtitle, gradeLabel, pageCount, color, illustration = null, decor = null }) {
   const c = safeColor(color)
   const bg = tint(c, 0.92)
   const soft = tint(c, 0.8)
@@ -276,16 +364,7 @@ export function hybridCoverSvg({ title, subtitle, gradeLabel, pageCount, color, 
   const nameY = pillY - 46
   const slot = { x: COVER_MARGIN, y: y + 44, w: innerW, h: Math.max(200, nameY - 60 - (y + 44)) }
 
-  let art = `<ellipse cx="${PAGE_W / 2}" cy="${slot.y + slot.h / 2}" rx="${slot.w / 2 + 20}" ry="${slot.h / 2}" fill="${soft}" opacity=".55"/>`
-  if (illustration?.href && illustration.width > 0 && illustration.height > 0) {
-    const scale = Math.min(slot.w / illustration.width, slot.h / illustration.height)
-    const w = Math.round(illustration.width * scale)
-    const h = Math.round(illustration.height * scale)
-    const ix = Math.round(PAGE_W / 2 - w / 2)
-    const iy = Math.round(slot.y + (slot.h - h) / 2)
-    art = `<ellipse cx="${PAGE_W / 2}" cy="${iy + h / 2}" rx="${w / 2 + 24}" ry="${h / 2}" fill="${soft}" opacity=".55"/>` +
-      `<image x="${ix}" y="${iy}" width="${w}" height="${h}" href="${escapeXml(illustration.href)}"/>`
-  }
+  const art = artInSlot(slot, illustration, soft, decor)
 
   const pillText = [gradeLabel, pageCount ? `${pageCount} Printable Pages` : null].filter(Boolean).join(' | ')
   const pillSize = fitFontSize([pillText], 560, 36, 22)

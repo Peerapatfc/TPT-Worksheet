@@ -1,5 +1,6 @@
 import { withRetry } from './with-retry.js'
 import { recordUsage } from '../lib/cost-tracker.js'
+import { noteModelFallback } from '../lib/review-notes.js'
 
 /**
  * Force a single structured tool call and parse its JSON arguments.
@@ -14,10 +15,11 @@ import { recordUsage } from '../lib/cost-tracker.js'
  *   maxTokens?: number,
  *   label?: string,
  *   step?: string,         // cost-log bucket (defaults to label)
+ *   extra?: object,        // extra request params (e.g. { reasoning_effort: 'low' }); omitted when absent
  * }} opts
- * @returns {Promise<{ message: object, toolCall: object|null, args: object|null }>}
+ * @returns {Promise<{ message: object, toolCall: object|null, args: object|null, usage?: object }>}
  */
-export async function callTool(client, { model, messages, tool, maxTokens, label = 'OpenAI', step = label }) {
+export async function callTool(client, { model, messages, tool, maxTokens, label = 'OpenAI', step = label, extra }) {
   const result = await withRetry(
     () => client.chat.completions.create({
       model,
@@ -25,13 +27,15 @@ export async function callTool(client, { model, messages, tool, maxTokens, label
       tools: [tool],
       tool_choice: { type: 'function', function: { name: tool.function.name } },
       messages,
+      ...(extra ?? {}),
     }),
     { label },
   )
-  recordUsage(step, model, result.usage)
+  recordUsage(step, result.servedBy ?? model, result.usage)
+  noteModelFallback(step, result.servedBy, model)
 
   const message = result.choices[0].message
   const toolCall = message.tool_calls?.[0]
-  if (!toolCall) return { message, toolCall: null, args: null }
-  return { message, toolCall, args: JSON.parse(toolCall.function.arguments) }
+  if (!toolCall) return { message, toolCall: null, args: null, usage: result.usage }
+  return { message, toolCall, args: JSON.parse(toolCall.function.arguments), usage: result.usage }
 }

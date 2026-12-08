@@ -1,9 +1,12 @@
 import { resolveBrainstormProvider } from '../lib/brainstorm-provider.js'
-import { withRetry } from '../llm/with-retry.js'
+import { withRetry, isToolUseFailed } from '../llm/with-retry.js'
 import { recordUsage } from '../lib/cost-tracker.js'
+import { noteModelFallback } from '../lib/review-notes.js'
 import { PAGE_RANGES } from '../config/constants.js'
 import { TPT_SUBJECT_AREAS, TPT_TAGS } from '../config/tpt-taxonomy.js'
 import { worksheetPlanTool } from './schema/worksheet-plan.js'
+import { isHybridOnly } from '../config/renderer.js'
+import { aboveGradeConcepts } from '../lib/grade-guard.js'
 
 /**
  * Largest even worksheet count N that keeps total pages (1 + N + ceil(N/2))
@@ -85,6 +88,125 @@ export function sanitizeStandardsClaims(plan) {
   return plan
 }
 
+// Standard codes as they appear in listing text: CCSS math (4.NF.A.1, K.CC.4),
+// CCSS ELA (RL.3.1, W.2.3) — optionally with their CCSS.… prefix — and NGSS (3-LS1-1).
+const STANDARD_CODE = /(?<![\w.-])(?:(?:CCSS\.MATH\.CONTENT\.)?(?:K|\d{1,2})\.[A-Z]{1,4}\.(?:[A-Z]\.)?\d{1,2}[a-z]?|(?:CCSS\.ELA-LITERACY\.)?(?:RL|RI|RF|W|SL|L)\.(?:K|\d{1,2})\.\d{1,2}[a-z]?|(?:K|\d|MS|HS)-(?:PS|LS|ESS|ETS)\d-\d{1,2})(?![\w-])/g
+const codeKey = (c) => String(c).toUpperCase().replace(/^CCSS\.(?:MATH\.CONTENT|ELA-LITERACY)\./, '').replace(/^(\w+\.[A-Z]+)\.[A-Z]\./, '$1.')
+
+// Features a listing may only claim when a content page has them. Keep this short
+// and explicit: each one was claimed by a real listing whose set had none.
+export const LISTING_FEATURES = [
+  ['number line', /\bnumber[\s-]lines?\b/i],
+  ['word problem', /\bword[\s-]problems?\b/i],
+  ['puzzle', /\bpuzzles?\b/i],
+  ['crossword', /\bcrosswords?\b/i],
+  ['word search', /\bword[\s-]?search(?:es)?\b/i],
+  ['maze', /\bmazes?\b/i],
+  ['coloring', /\bcolou?ring\b/i],
+  ['cut and paste', /\bcut[\s-]*(?:and|&|n)[\s-]*paste\b/i],
+  ['task cards', /\btask[\s-]cards?\b/i],
+  ['labeling', /\blabel(?:l)?ing\b/i],
+  ['graph creation', /\btable[\s-]to[\s-]graph\b|\bgraph[\s-]?(?:creation|making|building)\b|\b(?:create|make|draw|build)(?:s|ing)?\s+(?:a|an|their\s+own|your\s+own)?\s*(?:bar\s+|picture\s+)?graphs?\b/i],
+]
+
+// gpt-oss writes "no‑prep", "answer‑key" with U+2010/2011/2012 hyphens; every count
+// and feature pattern here expects an ASCII hyphen, so listing text is normalised first.
+const plainHyphens = (t) => (typeof t === 'string' ? t.replace(/[\u2010\u2011\u2012]/g, '-') : t)
+
+/** Text that shows what a content page actually has: filename, title, layout and content. */
+function pageEvidence(plan) {
+  return (plan.pages ?? [])
+    .filter(p => p.type === 'worksheet' || p.type === 'activity')
+    .map(p => {
+      const layout = p.content?.layout === 'activity_art' ? 'coloring page' : (p.content?.layout ?? '')
+      return [String(p.filename ?? '').replace(/[-_]+/g, ' '), p.content?.title ?? '', layout, JSON.stringify(p.content ?? {})].join(' ')
+    })
+    .join('\n')
+}
+
+const DANGLING = /\b(?:to|covers?|includes?|including|standards?|codes?|CCSS|NGSS|with|for|and)\W*$/i
+
+/** Remove unlisted codes from one piece of text and tidy the list punctuation left behind. */
+function stripCodes(text, isBacked) {
+  let changed = false
+  const out = text.replace(new RegExp(String.raw`(\s*(?:,|\band\b|&|\/|\bor\b)\s*)?(${STANDARD_CODE.source})`, 'g'), (m, sep, code) => {
+    if (isBacked(code)) return m
+    changed = true
+    return ''
+  })
+  if (!changed) return { text, changed }
+  return {
+    changed,
+    text: out
+      .replace(/\(\s*(?:,|and|&|\/|or)\s*/g, '(')
+      .replace(/\s*\(\s*\)/g, '')
+      .replace(/\s+[,;]\s*/g, ' ')
+      .replace(/(\b(?:to|covers?|standards?|codes?|CCSS|NGSS))\s*[,:]\s*(?=[.!?]|$)/gi, '$1')
+      .replace(/\s+([.!?,;:)])/g, '$1')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim(),
+  }
+}
+
+/**
+ * Drop listing claims the finished set cannot back: (a) standard codes not in
+ * plan.educationStandards.codes; (b) LISTING_FEATURES no content page's
+ * filename/title/layout/content mentions. Description sentences/bullets that
+ * claim a missing feature are removed (a sentence left with < 3 words after its
+ * codes are stripped goes too), keywords naming either are dropped. The
+ * description is never emptied: if nothing would remain it is kept as is.
+ * Run after content generation (pages need their content). Mutates the plan;
+ * returns what was removed (for the review summary). Pure otherwise.
+ */
+export function sanitizeListingClaims(plan) {
+  const listing = plan?.tptListing
+  if (!listing || !Array.isArray(plan.pages) || !plan.pages.length) return []
+  const removed = []
+  listing.description = plainHyphens(listing.description)
+  if (Array.isArray(listing.keywords)) listing.keywords = listing.keywords.map(plainHyphens)
+  const backedKeys = new Set((plan.educationStandards?.codes ?? []).map(codeKey))
+  const isBacked = (code) => backedKeys.has(codeKey(code))
+  const evidence = pageEvidence(plan)
+  const missing = LISTING_FEATURES.filter(([, re]) => !re.test(evidence))
+  const claimsMissing = (t) => missing.find(([, re]) => re.test(t))?.[0] ?? null
+
+  if (typeof listing.description === 'string' && listing.description.trim()) {
+    const lines = listing.description.split('\n').map(line => {
+      const kept = []
+      for (const sentence of line.split(/(?<=[.!?])\s+/)) {
+        const feature = claimsMissing(sentence)
+        if (feature) { removed.push(`"${sentence.trim()}" (no ${feature} page)`); continue }
+        const { text, changed } = stripCodes(sentence, isBacked)
+        if (changed) {
+          removed.push(`standard code(s) not in the plan from "${sentence.trim()}"`)
+          // "Also covers 3-LS1-1." → "Also covers." says nothing: drop a sentence left dangling.
+          const words = text.replace(/^[\s•*\-–]+/, '').split(/\s+/).filter(w => /[A-Za-z0-9]/.test(w))
+          if (words.length < 2 || DANGLING.test(text)) continue
+        }
+        kept.push(text)
+      }
+      return { line, text: kept.join(' ') }
+    })
+    const next = lines
+      .filter(({ line, text }) => !line.trim() || text.replace(/^[\s•*\-–]+/, '').trim())
+      .map(({ line, text }) => (line.trim() ? text : line))
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+    if (/[A-Za-z]/.test(next)) listing.description = next
+    else removed.push('(description kept: every sentence over-claimed — rewrite it by hand)')
+  }
+  if (Array.isArray(listing.keywords)) {
+    listing.keywords = listing.keywords.filter(k => {
+      const feature = claimsMissing(k)
+      const codes = [...String(k).matchAll(STANDARD_CODE)].map(m => m[0]).filter(c => !isBacked(c))
+      if (feature || codes.length) removed.push(`keyword "${k}"`)
+      return !feature && !codes.length
+    })
+  }
+  return removed
+}
+
 /**
  * Make the numbers in the listing description match the plan. The model writes
  * the description before the pages are final (it once wrote "This 16-page set
@@ -97,9 +219,23 @@ export function syncListingCounts(plan) {
   if (!listing?.description || !Array.isArray(plan.pages)) return plan
   const total = plan.pages.length
   const content = plan.pages.filter(p => p.type === 'worksheet' || p.type === 'activity').length
-  listing.description = listing.description
-    .replace(/\b\d+([-\s])(pages?)\b/gi, (_, sep, word) => `${total}${sep}${word}`)
-    .replace(/\b\d+(\s+(?:no[-\s]prep\s+)?(?:worksheets?|activit(?:y|ies)|worksheet\s*(?:\/|and|&)\s*activity\s+pages?))/gi, (_, rest) => `${content}${rest}`)
+  const keys = plan.pages.filter(p => p.type === 'answer_key').length
+  // "N <up to 3 words> pages|worksheets|answer keys": the words decide which count N is.
+  // Neutral adjectives ("19 printable pages") → total; worksheet/activity → content;
+  // answer key → keys; anything else (e.g. "3 preview pages") is left alone.
+  const NEUTRAL = /^(?:printable|print-and-go|no-prep|ready-to-(?:print|use)|total|full-colou?r|colou?rful|engaging|fun|high-quality|easy-to-use|black-and-white|differentiated|pdf)$/i
+  listing.description = plainHyphens(listing.description).replace(
+    /\b(\d+)((?:[-\s]+[A-Za-z][\w-]*){0,3}?)([-\s]+)(pages?|worksheets?|activit(?:y|ies)|answer[-\s]keys?)\b/gi,
+    (m, n, mid, sep, noun) => {
+      const words = mid.split(/[\s]+/).filter(Boolean).map(w => w.replace(/^-+/, ''))
+      const text = `${words.join(' ')} ${noun}`.toLowerCase()
+      let count = null
+      if (/answer[-\s]keys?/.test(text)) count = keys
+      else if (/\b(?:worksheets?|activit(?:y|ies))\b/.test(text)) count = content
+      else if (words.every(w => NEUTRAL.test(w))) count = /^pages?$/i.test(noun) ? total : null
+      return count === null ? m : `${count}${mid}${sep}${noun}`
+    },
+  )
   return plan
 }
 
@@ -177,6 +313,13 @@ Each answer_key MUST have sourcePageNums set to an array of the 1–2 pageNums i
 ${sorLanguage}
 ${seasonalLanguage}`
 
+  // PAGE_RENDERER=hybrid-only: pages are typeset by code layouts, so plan only what a
+  // layout prints (a live set planned number-line and word-problem pages that came
+  // out as shape-naming drills). Empty otherwise — the default prompt is unchanged.
+  const hybridOnlyBlock = isHybridOnly(deps.env ?? process.env)
+    ? `\n\nEvery worksheet page is typeset by code, which can print ONLY: short-answer questions or word problems (text), multiple choice, fill-in-the-blank with a word bank, matching, sorting into 2–3 columns, labeling one picture, a table to complete, fraction pictures (circles/bars to shade or name), counting pictures, 2D shapes (only on a shapes/geometry page), single-series picture/bar graphs, and a colouring page. Never plan number lines, clocks, rulers, maps, grids, arrays, base-ten blocks or diagrams with numbers — write such a skill as questions in words. Give each page a different skill or format; never plan two pages with the same activity on the same numbers.`
+    : ''
+
   const seasonalContextBlock = currentMonth
     ? `Current month: ${currentMonth}. Favor topics that are seasonally relevant or timely for this month if a strong seasonal angle exists. If no strong seasonal angle, pick the best topic regardless of season.\n\n`
     : ''
@@ -192,7 +335,7 @@ Never plan crossword puzzles, word searches, mazes, or dot-to-dot pages — the 
 
 For graphing sets, plan only single-series picture graphs, bar graphs and data tables (code draws these exactly). Never plan pie charts, line graphs, double/grouped bar graphs, or "find the mistake in this graph" / misdrawn-graph pages — the image generator cannot draw their values correctly.
 
-Every page must have answers a teacher can check in an answer key. Do not plan pages that depend on what the student draws, collects, observes or writes about their own life (draw-your-own, collages, nature walks, "write a story about…") — plan labeling, matching, sorting, fill-in or short-answer pages with one correct answer. Keep vocabulary at the set's grade level (word banks and labels must use words that grade can read), and do not plan matching pictures of look-alike items (e.g. different leaf species) that the image generator cannot draw reliably.
+Every page must have answers a teacher can check in an answer key. Do not plan pages that depend on what the student draws, collects, observes or writes about their own life (draw-your-own, collages, nature walks, "write a story about…") — plan labeling, matching, sorting, fill-in or short-answer pages with one correct answer. Teach only what the chosen grade is taught (CCSS): no even/odd numbers before Grade 2, no multiplication or division before Grade 3, no fractions in Kindergarten, no decimals before Grade 4, no negative numbers before Grade 6 — a Kindergarten math set counts, compares and adds/subtracts within 10. Keep vocabulary at the set's grade level (word banks and labels must use words that grade can read), and do not plan matching pictures of look-alike items (e.g. different leaf species) that the image generator cannot draw reliably.${hybridOnlyBlock}
 
 Step 3: For the tptListing, pick 1–3 subjectAreas from this exact list ONLY (use exact strings):
 ${subjectList}
@@ -246,14 +389,15 @@ Call the generate_worksheet_plan function with the complete plan.`
   console.log(`brainstorm: provider=${llm.provider} model=${llm.model}`)
 
   for (let attempt = 1; attempt <= MAX_RETRIES + 1; attempt++) {
-    const result = await withRetry(() => client.chat.completions.create({
+    const result = await createPlanCompletion(client, {
       model: llm.model,
       max_tokens: llm.maxTokens,
       tools: [worksheetPlanTool],
       tool_choice: { type: 'function', function: { name: 'generate_worksheet_plan' } },
       messages,
-    }), { label: llm.label })
-    recordUsage('brainstorm', llm.model, result.usage)
+    }, llm.label)
+    recordUsage('brainstorm', result.servedBy ?? llm.model, result.usage)
+    noteModelFallback('brainstorm', result.servedBy, llm.model)
 
     const assistantMsg = result.choices[0].message
     const toolCall = assistantMsg.tool_calls?.[0]
@@ -312,6 +456,12 @@ export function validate(plan, maxPages, packageType) {
   if (!plan.setTitle) throw new Error('Missing setTitle')
   if (!Array.isArray(plan.pages) || plan.pages.length < 2)
     throw new Error('pages array must have at least 2 items')
+  // A concept the chosen grade is not taught yet (11-29: an even/odd page in a K set).
+  if (plan.gradeLevel) {
+    const found = [{ where: 'the set title', text: plan.setTitle }, ...plan.pages.filter(p => p.type === 'worksheet' || p.type === 'activity').map(p => ({ where: `page ${p.pageNum}`, text: `${p.filename ?? ''} ${p.imagePrompt ?? ''}`.replace(/[-_]+/g, ' ') }))]
+      .flatMap(({ where, text }) => aboveGradeConcepts(plan.gradeLevel, text).map(c => `${where}: ${c.concept} (taught in ${c.grade === 0 ? 'Kindergarten' : `Grade ${c.grade}`})`))
+    if (found.length) throw new Error(`${[...new Set(found)].join('; ')} — above ${plan.gradeLevel}; replace with skills that grade is taught`)
+  }
   const range = PAGE_RANGES[packageType]
   const pageMax = packageType === 'large' ? maxPages : range.max
   const count = plan.pages.length
@@ -346,4 +496,36 @@ export function validate(plan, maxPages, packageType) {
   const banned = plan.pages.filter(p => BANNED_ACTIVITY.test(`${p.filename ?? ''} ${p.imagePrompt ?? ''}`))
   if (banned.length > 0)
     throw new Error(`pages ${banned.map(p => p.pageNum).join(', ')} plan a crossword/word search/maze/dot-to-dot/pie chart/line graph/double bar graph/misdrawn graph, which the image generator cannot draw correctly — replace them with matching, fill-in-the-blank, labeling, sorting, or single-series bar/picture graphs and tables`)
+}
+
+/** Extra sends of the same request after Groq's sporadic 400 tool_use_failed. */
+export const TOOL_USE_FAILED_RETRIES = 2
+
+/**
+ * One brainstorm completion. A 400 tool_use_failed (the model wrote prose instead of
+ * the forced tool call) is resent unchanged up to TOOL_USE_FAILED_RETRIES times, then
+ * replayed on the Gemini fallback when the client has one (GROQ_FALLBACK=gemini);
+ * otherwise the 400 is thrown. Every other error behaves as withRetry decides.
+ */
+async function createPlanCompletion(client, request, label) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await withRetry(() => client.chat.completions.create(request), { label })
+    } catch (err) {
+      if (!isToolUseFailed(err)) throw err
+      if (attempt <= TOOL_USE_FAILED_RETRIES) {
+        console.warn(`${label} 400 tool_use_failed (attempt ${attempt}/${TOOL_USE_FAILED_RETRIES + 1}) — resending`)
+        continue
+      }
+      const onGemini = client.chat?.completions?.createOnGemini
+      if (typeof onGemini !== 'function') throw err
+      console.warn(`${label} 400 tool_use_failed ${attempt}× — replaying on the Gemini fallback`)
+      const result = await onGemini(request)
+      // Same one-note-per-step dedupe as the caller's noteModelFallback, so a Gemini
+      // replay yields this (more specific) note only.
+      noteModelFallback('brainstorm', result?.servedBy ?? 'Gemini', request.model,
+        `Brainstorm ran on Gemini: Groq returned 400 tool_use_failed ${attempt}×`)
+      return result
+    }
+  }
 }

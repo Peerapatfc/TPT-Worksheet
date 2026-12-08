@@ -3,10 +3,12 @@
 // (svg-templates.js hybridCoverSvg) so cover text is always spelled exactly.
 import sharp from 'sharp'
 import { generateIllustration, hasCloudflareCreds } from '../llm/flux.js'
-import { hybridCoverSvg, renderSvg } from './svg-templates.js'
+import { hybridCoverSvg, marketingCoverSvg, renderSvg } from './svg-templates.js'
+import { motifBlock, themeMotif, palette } from './layout/decor.js'
+import { addReviewNote } from './review-notes.js'
+import { NO_TEXT, textFreeSubject, topicObjects } from './flux-subject.js'
 
 export const ILLUSTRATION_STYLE = "cute flat-color children's book illustration, bright colors, clean outlines, white background, vignette composition centered on white"
-const NO_TEXT = 'no text, no letters, no numbers'
 export const MAX_PROMPT_CHARS = 900
 
 /** COVER_RENDERER=hybrid and Cloudflare credentials present. Pure. */
@@ -32,6 +34,10 @@ function tidy(s) {
     .trim()
 }
 
+/** Remove quoted strings and text/typography, border, page-word and position phrases from a prompt fragment. Pure. */
+export const stripPrintedText = (s) =>
+  tidy(String(s ?? '').replace(QUOTED, '$1').replace(TEXT_PHRASE, '').replace(LAYOUT_PHRASE, '').replace(POSITION, '').replace(PAGE_WORDS, ''))
+
 /**
  * Turn the cover page's imagePrompt (brainstorm names the exact subjects to draw)
  * into the subject part of a FLUX prompt: quoted titles, text/typography, border,
@@ -46,8 +52,11 @@ export function coverSubjects(plan) {
     .map(s => tidy(s.replace(TEXT_PHRASE, '').replace(LAYOUT_PHRASE, '').replace(POSITION, '').replace(PAGE_WORDS, '')))
     .filter(s => /[a-z]{3}/i.test(s))
     .map(s => (/[.!?]$/.test(s) ? s : `${s}.`))
-  const subjects = tidy(sentences.join(' '))
+  // No chalkboards, signs, books or equations: FLUX writes on them ("2₄ = 2").
+  const subjects = textFreeSubject(tidy(sentences.join(' ')))
   if (subjects.length >= 15) return subjects
+  const objects = topicObjects(plan.setTitle, plan.subject)
+  if (objects) return `a cheerful scene of ${objects}`
   const topic = [plan.subject, plan.setTitle].filter(Boolean).join(': ')
   return `a cheerful scene of children's book characters and objects about ${topic || 'learning'}`
 }
@@ -65,6 +74,46 @@ export function buildIllustrationPrompt(plan) {
 /** Cover subtitle drawn under the title. Pure. */
 export const coverSubtitle = (plan) => plan.subject ? `${plan.subject} Worksheets & Activities` : 'Printable Worksheets & Activities'
 
+const FRAME_SCAN = 0.25 // a frame is at most this share of the image from each edge
+const FRAME_PAD = 4
+/**
+ * The inside of a frame FLUX drew around the picture, as an extract box, or null
+ * when the picture is not framed. From an edge, a side is framed when — after an
+ * optional near-white margin — a band of mostly non-white rows/columns (the frame)
+ * is followed by a mostly near-white one (the canvas), all within FRAME_SCAN of
+ * the edge. Framed = at least 3 sides (FLUX's frame may run off one edge); a
+ * full-bleed scene or a plain white-background picture → null.
+ * `data` is raw RGB(A) with `channels` per pixel. Pure — exported for unit testing.
+ */
+export function frameInset(data, W, H, channels = 3) {
+  const light = (x, y) => { const i = (y * W + x) * channels; return Math.min(data[i], data[i + 1], data[i + 2]) > 215 }
+  const rowLight = (y) => { let n = 0; const x0 = Math.floor(W / 4), x1 = Math.ceil(W * 3 / 4); for (let x = x0; x < x1; x++) if (light(x, y)) n++; return n / (x1 - x0) }
+  const colLight = (x) => { let n = 0; const y0 = Math.floor(H / 4), y1 = Math.ceil(H * 3 / 4); for (let y = y0; y < y1; y++) if (light(x, y)) n++; return n / (y1 - y0) }
+  const minBand = Math.max(3, Math.round(Math.min(W, H) * 0.01))
+  // Position of the canvas's first row/column on this side, or -1 (no frame).
+  const scan = (from, step, limit, fn) => {
+    let band = 0
+    for (let k = 0, p = from; k < limit; k++, p += step) {
+      const v = fn(p)
+      if (v < 0.4) band++
+      else if (v > 0.6 && band >= minBand) return p
+      else if (v > 0.6) band = 0
+    }
+    return -1
+  }
+  const top = scan(0, 1, Math.floor(H * FRAME_SCAN), rowLight)
+  const bottom = scan(H - 1, -1, Math.floor(H * FRAME_SCAN), rowLight)
+  const left = scan(0, 1, Math.floor(W * FRAME_SCAN), colLight)
+  const right = scan(W - 1, -1, Math.floor(W * FRAME_SCAN), colLight)
+  if ([top, bottom, left, right].filter(p => p === -1).length > 1) return null
+  const t = top === -1 ? 0 : top + FRAME_PAD
+  const l = left === -1 ? 0 : left + FRAME_PAD
+  const b = bottom === -1 ? H - 1 : bottom - FRAME_PAD
+  const r = right === -1 ? W - 1 : right - FRAME_PAD
+  const box = { left: l, top: t, width: r - l + 1, height: b - t + 1 }
+  return box.width > W / 3 && box.height > H / 3 ? box : null
+}
+
 /**
  * Prepare a raw FLUX image for compositing: crop the bottom 7% (FLUX hallucinates
  * watermark text there), turn near-white into transparency (soft ramp), fade the
@@ -73,9 +122,14 @@ export const coverSubtitle = (plan) => plan.subject ? `${plan.subject} Worksheet
  */
 export async function prepareIllustration(raw) {
   const meta = await sharp(raw).metadata()
-  const height = Math.floor(meta.height * 0.93)
+  // FLUX sometimes draws a picture frame (wooden border) with a fake signature just
+  // inside it — above the bottom-7% crop. Crop to the frame's inside first.
+  const full = await sharp(raw).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+  const box = frameInset(full.data, full.info.width, full.info.height, full.info.channels)
+    ?? { left: 0, top: 0, width: meta.width, height: meta.height }
+  const height = Math.floor(box.height * 0.93)
   const { data, info } = await sharp(raw)
-    .extract({ left: 0, top: 0, width: meta.width, height })
+    .extract({ left: box.left, top: box.top, width: box.width, height })
     .ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   const W = info.width
   const H = info.height
@@ -110,20 +164,77 @@ export async function prepareIllustration(raw) {
   return { png, width: out.width, height: out.height }
 }
 
+// One cover illustration per plan object and generator: the cover page and the
+// hybrid-only marketing cover (run in parallel) share a single FLUX call; a
+// failure is shared too, so a broken prompt costs one call.
+const coverArt = new WeakMap()
+
+/**
+ * The plan's prepared cover illustration ({ href, width, height }), generated once
+ * per plan + generator. Rejects on any FLUX/compositing failure.
+ */
+export function coverIllustration(plan, { generate = generateIllustration } = {}) {
+  const hit = coverArt.get(plan)
+  if (hit?.generate === generate) return hit.promise
+  const promise = (async () => {
+    const ill = await prepareIllustration(await generate(buildIllustrationPrompt(plan)))
+    return { href: `data:image/png;base64,${ill.png.toString('base64')}`, width: ill.width, height: ill.height }
+  })()
+  coverArt.set(plan, { generate, promise })
+  return promise
+}
+
+const coverOpts = (plan) => ({
+  title: plan.setTitle,
+  subtitle: coverSubtitle(plan),
+  gradeLabel: plan.gradeLevel,
+  pageCount: plan.pageCount,
+  color: plan.themeColor,
+})
+
+/** Code-drawn theme motifs filling an illustration slot (no-illustration covers). Pure. */
+export const motifDecor = (plan) => (slot) => {
+  const side = Math.min(slot.w, slot.h)
+  return motifBlock(themeMotif(plan), slot.x + (slot.w - side * 1.2) / 2, slot.y + (slot.h - side) / 2, side * 1.2, side, palette(plan.themeColor))
+}
+
 /**
  * Render the cover page PNG (1024×1536). `generate` is injectable for tests.
- * Throws on any FLUX/compositing failure — the caller falls back to gpt-image-2.
+ * Throws on any FLUX/compositing failure — the caller falls back (gpt-image-2, or
+ * the text-only cover in PAGE_RENDERER=hybrid-only).
  */
 export async function renderHybridCover(plan, { generate = generateIllustration } = {}) {
-  const raw = await generate(buildIllustrationPrompt(plan))
-  const ill = await prepareIllustration(raw)
-  const svg = hybridCoverSvg({
-    title: plan.setTitle,
-    subtitle: coverSubtitle(plan),
-    gradeLabel: plan.gradeLevel,
-    pageCount: plan.pageCount,
-    color: plan.themeColor,
-    illustration: { href: `data:image/png;base64,${ill.png.toString('base64')}`, width: ill.width, height: ill.height },
-  })
-  return renderSvg(svg)
+  const illustration = await coverIllustration(plan, { generate })
+  return renderSvg(hybridCoverSvg({ ...coverOpts(plan), illustration }))
+}
+
+/**
+ * Text-only cover (PAGE_RENDERER=hybrid-only fallback when FLUX is unavailable or
+ * fails): the same code-drawn frame, title, subtitle, name line and pill, with theme
+ * motifs in the illustration slot. Pure code — never throws for valid plan text.
+ */
+export const renderTextCover = (plan) => renderSvg(hybridCoverSvg({ ...coverOpts(plan), decor: motifDecor(plan) }))
+
+/**
+ * Square marketing cover (1024×1024) for PAGE_RENDERER=hybrid-only: code-drawn title,
+ * grade/subject line and banner around the set's cover illustration (shared FLUX
+ * call, see coverIllustration). Without Cloudflare credentials, or if FLUX fails,
+ * it is drawn with theme motifs instead and a `fallback` review note is recorded.
+ * Never calls OpenAI. Deps injectable for tests.
+ * @returns {Promise<{ buffer: Buffer, illustrated: boolean }>}
+ */
+export async function renderMarketingCover(plan, { env = process.env, generate = generateIllustration } = {}) {
+  const topic = String(plan.tptListing?.title ?? plan.setTitle ?? '').split('|')[0].trim() || plan.setTitle
+  const base = { title: topic, subtitle: [plan.gradeLevel, plan.subject].filter(Boolean).join(' | '), color: plan.themeColor }
+  let illustration = null
+  if (hasCloudflareCreds(env) || generate !== generateIllustration) {
+    try {
+      illustration = await coverIllustration(plan, { generate })
+    } catch (err) {
+      console.warn(`Marketing cover illustration failed (${err.message}) — drawing theme motifs instead`)
+      addReviewNote('fallback', `Marketing cover illustration failed (${err.message}); drawn with theme motifs`)
+    }
+  }
+  const buffer = await renderSvg(marketingCoverSvg({ ...base, illustration, decor: motifDecor(plan) }))
+  return { buffer, illustrated: !!illustration }
 }

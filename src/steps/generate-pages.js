@@ -6,10 +6,20 @@ import { mapWithConcurrency } from '../lib/concurrency.js'
 import { recordUsage } from '../lib/cost-tracker.js'
 import { addReviewNote } from '../lib/review-notes.js'
 import { answerKeySvg, renderSvg } from '../lib/svg-templates.js'
-import { chartPageSvg, validateChart } from '../lib/chart-page.js'
+import { validateChart } from '../lib/chart-page.js'
 import { clockPageSvg, validateClock } from '../lib/clock-page.js'
 import { textPageSvg } from '../lib/text-page.js'
-import { useHybridCover, renderHybridCover } from '../lib/hybrid-cover.js'
+import { renderChartPageSvg } from '../lib/layout/chart.js'
+import { useHybridCover, renderHybridCover, renderTextCover } from '../lib/hybrid-cover.js'
+import { renderHybridPage } from '../lib/hybrid-page.js'
+import { isHybridRenderer, isHybridOnly } from '../config/renderer.js'
+import { renderHybridOnlyPage } from '../lib/hybrid-only.js'
+import { hasCloudflareCreds } from '../llm/flux.js'
+import { classifyHybridLayout } from '../lib/layout/classify.js'
+import { validateLayoutSpec } from '../lib/layout/specs.js'
+import { LayoutOverflowError } from '../lib/layout/measure.js'
+import { createIllustrationProvider } from '../lib/illustrations.js'
+import { readConcurrency } from '../lib/concurrency.js'
 import { validatePage } from './validate-page.js'
 import { reconcilePageContent } from './reconcile-content.js'
 
@@ -53,14 +63,98 @@ export const isClockPage = (page) =>
 export const isTextPage = (page, renderer = process.env.WORKSHEET_RENDERER) =>
   renderer === 'code' && (page.type === 'worksheet' || page.type === 'activity') && (page.content?.questions?.length ?? 0) > 0
 
-const isCodeDrawn = (page) => isChartPage(page) || isClockPage(page) || isTextPage(page)
+/**
+ * Text pages apply only when the hybrid layout engine (PAGE_RENDERER=hybrid|hybrid-only)
+ * is off — that engine already draws question pages by code, with art. Pure.
+ */
+const useTextPage = (page, env) => !isHybridRenderer(env) && isTextPage(page, env.WORKSHEET_RENDERER)
 
-export async function generatePages(plan) {
-  const concurrency = parseInt(process.env.PAGE_CONCURRENCY ?? '1', 10) || 1
-  const aiPages = plan.pages.filter(p => p.type !== 'answer_key' && !isCodeDrawn(p))
+/**
+ * Which renderer draws a page. Answer keys, chart pages and the cover keep their
+ * own renderers; worksheet/activity pages go to the hybrid layout engine with
+ * PAGE_RENDERER=hybrid AND a layout that fits their content — everything else
+ * stays on gpt-image-2 ('legacy'). With PAGE_RENDERER=hybrid-only no page is ever
+ * 'legacy': a page with no layout routes to 'hybrid' with layout null (+ reason) and
+ * the hybrid-only fallbacks (src/lib/hybrid-only.js) draw it. Pure.
+ * @returns {{ route: 'answer_key'|'chart'|'cover'|'hybrid'|'legacy', layout?: string|null, wordBank?: string[], spec?: object, reason?: string }}
+ */
+export function routePage(page, env = process.env) {
+  if (page.type === 'answer_key') return { route: 'answer_key' }
+  if (isChartPage(page)) return { route: 'chart' }
+  if (isClockPage(page)) return { route: 'clock' }
+  if (page.type === 'cover') return { route: 'cover' }
+  if (!isHybridRenderer(env)) return { route: 'legacy' }
+  const own = structuredRoute(page)
+  if (own) return own
+  const c = classifyHybridLayout(page)
+  if (c.layout) return { route: 'hybrid', ...c }
+  return isHybridOnly(env) ? { route: 'hybrid', layout: null, reason: c.reason } : { route: 'legacy', reason: c.reason }
+}
+
+/**
+ * Route for a page whose content came from the hybrid content step (content.layout
+ * + content.spec), or null when it has none / its spec no longer validates (then
+ * the P1/P2 classifier decides). Pure.
+ */
+export function structuredRoute(page) {
+  const { layout, spec } = page.content ?? {}
+  if (!layout || layout === 'chart') return null
+  if (layout === 'questions') return page.content.questions?.length ? { route: 'hybrid', layout } : null
+  if (layout === 'fill_blank') return page.content.questions?.length ? { route: 'hybrid', layout, wordBank: spec?.wordBank ?? [] } : null
+  return validateLayoutSpec(layout, spec).length ? null : { route: 'hybrid', layout, spec }
+}
+
+/**
+ * Worksheet/activity page. Hybrid pages skip validate/reconcile (text is exact).
+ * A page with no P1 layout, or whose content overflows the hybrid layout, is drawn
+ * by gpt-image-2 instead (info log), so a hybrid run still completes end-to-end
+ * during the rollout. Deps are injectable for tests.
+ */
+export async function generateWorksheetPage(plan, page, {
+  env = process.env,
+  illustrations,
+  hybrid = renderHybridPage,
+  legacy = generateOnePage,
+} = {}) {
+  const r = routePage(page, env)
+  // Zero-OpenAI mode: code fallbacks only — the legacy renderer is never reached.
+  if (isHybridOnly(env)) {
+    const out = await renderHybridOnlyPage(plan, page, r, { illustrations, hybrid })
+    console.log(`Rendered hybrid-only page ${page.pageNum}/${plan.pageCount}: ${page.filename} (${out.meta?.layout ?? '?'}, ${out.meta?.size ?? '?'}px, art ${out.meta?.art ?? '?'})`)
+    return { ...out.page, buffer: out.buffer }
+  }
+  if (r.route === 'hybrid') {
+    try {
+      const { buffer, meta } = await hybrid(plan, page, { layout: r.layout, wordBank: r.wordBank, spec: r.spec, illustrations })
+      console.log(`Rendered hybrid page ${page.pageNum}/${plan.pageCount}: ${page.filename} (${r.layout}, ${meta?.size ?? '?'}px, art ${meta?.art ?? '?'})`)
+      return { ...page, buffer }
+    } catch (err) {
+      if (!(err instanceof LayoutOverflowError)) {
+        console.warn(`p${page.pageNum}: hybrid render failed (${err.message}) — using gpt-image-2`)
+        addReviewNote('fallback', `p${page.pageNum} (${page.filename}): hybrid render failed (${err.message}); drawn by gpt-image-2 instead`)
+      } else {
+        console.log(`p${page.pageNum}: content too long for the ${r.layout} layout — using gpt-image-2`)
+      }
+    }
+  } else if (r.reason) {
+    console.log(`p${page.pageNum}: no hybrid layout yet (${r.reason}) — using gpt-image-2`)
+  }
+  return legacy(plan, page)
+}
+
+export async function generatePages(plan, { env = process.env } = {}) {
+  const concurrency = parseInt(env.PAGE_CONCURRENCY ?? '1', 10) || 1
+  const illustrations = isHybridRenderer(env)
+    ? createIllustrationProvider({ concurrency: readConcurrency(env, 'ILLUSTRATION_CONCURRENCY', 2) })
+    : null
+  const aiPages = plan.pages.filter(p => p.type !== 'answer_key' && !isChartPage(p) && !isClockPage(p) && !useTextPage(p, env))
   const generated = await mapWithConcurrency(aiPages, concurrency, page =>
-    page.type === 'cover' ? generateCoverPage(plan, page) : generateOnePage(plan, page))
+    page.type === 'cover' ? generateCoverPage(plan, page, { env }) : generateWorksheetPage(plan, page, { env, illustrations }))
 
+  // Answer keys print the content each page actually printed (hybrid-only may have
+  // dropped, converted or trimmed questions to fit).
+  const printed = new Map(generated.map(p => [p.pageNum, p]))
+  const keyPlan = { ...plan, pages: plan.pages.map(p => (printed.has(p.pageNum) ? { ...p, content: printed.get(p.pageNum).content } : p)) }
   let next = 0
   return Promise.all(plan.pages.map(async page => {
     if (isClockPage(page)) {
@@ -69,17 +163,17 @@ export async function generatePages(plan) {
       return { ...page, buffer }
     }
     if (isChartPage(page)) {
-      const buffer = await renderSvg(chartPageSvg(plan, page))
+      const buffer = await renderSvg(renderChartPageSvg(plan, page))
       console.log(`Rendered chart page ${page.pageNum}/${plan.pageCount}: ${page.filename} (${page.content.chart.type})`)
       return { ...page, buffer }
     }
-    if (isTextPage(page)) {
+    if (useTextPage(page, env)) {
       const buffer = await renderSvg(textPageSvg(plan, page))
       console.log(`Rendered text page ${page.pageNum}/${plan.pageCount}: ${page.filename}`)
       return { ...page, buffer }
     }
     if (page.type !== 'answer_key') return generated[next++]
-    const buffer = await renderSvg(answerKeySvg(plan, page))
+    const buffer = await renderSvg(answerKeySvg(keyPlan, page))
     console.log(`Rendered answer key page ${page.pageNum}/${plan.pageCount}: ${page.filename}`)
     return { ...page, buffer }
   }))
@@ -89,13 +183,34 @@ export async function generatePages(plan) {
  * Cover page. With COVER_RENDERER=hybrid and Cloudflare credentials, FLUX draws the
  * illustration and code draws the text (no validate/reconcile: the text is exact and
  * a cover has no questions). Fail-open: any hybrid error falls back to the
- * gpt-image-2 path with a review note. Deps are injectable for tests.
+ * gpt-image-2 path with a review note. With PAGE_RENDERER=hybrid-only the FLUX cover
+ * is used whenever Cloudflare credentials exist, and the fallback is the code-drawn
+ * text-only cover (theme motifs in the art slot) — never gpt-image-2.
+ * Deps are injectable for tests.
  */
 export async function generateCoverPage(plan, page, {
   env = process.env,
   hybrid = renderHybridCover,
+  textOnly = renderTextCover,
   legacy = generateOnePage,
 } = {}) {
+  if (isHybridOnly(env)) {
+    if (hasCloudflareCreds(env) || hybrid !== renderHybridCover) {
+      try {
+        const buffer = await hybrid(plan)
+        console.log(`Rendered hybrid cover page ${page.pageNum}/${plan.pageCount}: ${page.filename} (FLUX + template)`)
+        return { ...page, buffer }
+      } catch (err) {
+        console.warn(`Hybrid cover failed (${err.message}) — text-only cover (hybrid-only)`)
+        addReviewNote('fallback', `Hybrid cover failed (${err.message}); code-drawn text-only cover used (hybrid-only, no gpt-image-2)`)
+      }
+    } else {
+      addReviewNote('fallback', 'No Cloudflare credentials: code-drawn text-only cover used (hybrid-only, no gpt-image-2)')
+    }
+    const buffer = await textOnly(plan)
+    console.log(`Rendered text-only cover page ${page.pageNum}/${plan.pageCount}: ${page.filename} (template + motifs)`)
+    return { ...page, buffer }
+  }
   if (useHybridCover(env)) {
     try {
       const buffer = await hybrid(plan)

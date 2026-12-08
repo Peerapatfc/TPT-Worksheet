@@ -75,11 +75,18 @@ export function withDailyQuotaFallback(primary, getSecondary, { enabled = cloudf
           } catch (err) {
             if (!isDailyQuota(err) || !enabled()) throw err
             warn('Groq daily token quota reached — falling back to Cloudflare Workers AI')
-            const result = await getSecondary().chat.completions.create(toCloudflareParams(params), options)
+            const cfParams = toCloudflareParams(params)
+            const result = await getSecondary().chat.completions.create(cfParams, options)
+            // Tag who answered (cost + review note), like groq-fallback.js does for Gemini.
+            if (result && typeof result === 'object' && result.servedBy === undefined) {
+              Object.defineProperty(result, 'servedBy', { value: cfParams.model, enumerable: false })
+            }
             const forcedName = params.tool_choice && typeof params.tool_choice === 'object' ? params.tool_choice.function?.name : null
             return forcedName ? asToolCallResult(result, forcedName) : result
           }
         },
+        // Keep the Gemini-fallback hook (groq-fallback.js) reachable through this wrapper.
+        ...(primary.chat?.completions?.createOnGemini ? { createOnGemini: (...a) => primary.chat.completions.createOnGemini(...a) } : {}),
       },
     },
   }
