@@ -24,7 +24,7 @@ const GROQ_ONLY_PARAMS = ['reasoning_effort', 'reasoning_format', 'include_reaso
 
 /** True when the opt-in flag and the key are both present. */
 export function isGeminiFallbackEnabled(env = process.env) {
-  return (env.GROQ_FALLBACK ?? '').trim().toLowerCase() === 'gemini' && Boolean((env.GEMINI_API_KEY ?? '').trim())
+  return (env.GROQ_FALLBACK ?? '').toLowerCase().split(',').map(t => t.trim()).includes('gemini') && Boolean((env.GEMINI_API_KEY ?? '').trim())
 }
 
 /** False for requests carrying a non-function (provider built-in) tool, e.g. browser_search. */

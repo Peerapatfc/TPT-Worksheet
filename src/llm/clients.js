@@ -1,5 +1,6 @@
 import OpenAI from 'openai'
 import { isHybridOnly } from '../config/renderer.js'
+import { CLOUDFLARE_TIMEOUT_MS, isCloudflareFallbackEnabled, withCloudflareFallback } from './cloudflare-fallback.js'
 import { GEMINI_BASE_URL, GEMINI_TIMEOUT_MS, isGeminiFallbackEnabled, withGeminiFallback } from './groq-fallback.js'
 
 // Lazy singletons so the API keys are read from the environment at first use
@@ -7,6 +8,7 @@ import { GEMINI_BASE_URL, GEMINI_TIMEOUT_MS, isGeminiFallbackEnabled, withGemini
 let _openai
 let _groq
 let _gemini
+let _cloudflare
 
 /**
  * OpenAI client (reads OPENAI_API_KEY from env). Used for brainstorm, vision QA, and images.
@@ -35,6 +37,7 @@ export function groq() {
     apiKey: process.env.GROQ_API_KEY,
   })
   _groq = isGeminiFallbackEnabled() ? withGeminiFallback({ groqClient: client, getGeminiClient: gemini }) : client
+  if (isCloudflareFallbackEnabled()) _groq = withCloudflareFallback({ inner: _groq, getCloudflareClient: cloudflare })
   return _groq
 }
 
@@ -45,5 +48,15 @@ function gemini() {
     apiKey: process.env.GEMINI_API_KEY,
     maxRetries: 0,
     timeout: GEMINI_TIMEOUT_MS,
+  }))
+}
+
+/** Cloudflare Workers AI OpenAI-compatible client, only used by the Groq fallback. */
+function cloudflare() {
+  return (_cloudflare ??= new OpenAI({
+    baseURL: `https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/v1`,
+    apiKey: process.env.CLOUDFLARE_API_TOKEN,
+    maxRetries: 0,
+    timeout: CLOUDFLARE_TIMEOUT_MS,
   }))
 }
