@@ -221,7 +221,7 @@ describe('group 3 — FLUX subjects never invite writing', () => {
   it('page and colouring prompts are cleaned too, with the strong no-text directive', () => {
     const p = buildPageIllustrationPrompt('a teacher at a whiteboard with equations')
     expect(p).not.toMatch(/whiteboard|equations\b(?!, no)/)
-    expect(p).toContain('. a teacher. ')
+    expect(p).toMatch(/no border\. a teacher$/)
     expect(buildPageIllustrationPrompt('a blackboard')).toContain('pencils, crayons and an apple')
     expect(buildColoringPrompt('a fox holding a sign')).toContain('. a fox. ')
     expect(NO_TEXT).toMatch(/no equations, no writing, no chalkboard writing, no signs, no labels/)
