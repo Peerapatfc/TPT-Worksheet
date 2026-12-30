@@ -16,6 +16,9 @@ and `marketing-cover.png` / `marketing-whats-included.png` / `marketing-benefits
 - If TPT shows a login page (the session expires between runs or mid-run), stop and report; the user logs
   in, then the run resumes. Never type or look for passwords and never bypass captchas.
 - Check `My-Products` first so a set is not listed twice.
+- **Do not list a set that is primarily AI-made** (which is what the pipeline outputs) until the user has
+  substantially rewritten and designed it. Approving or proofreading it is not enough. See
+  [AI policy](#ai-policy-in-force-since-2026-11-19).
 
 ## Static answers (same for every set)
 
@@ -26,12 +29,14 @@ and `marketing-cover.png` / `marketing-whats-included.png` / `marketing-benefits
 | Tax Code | `Digital books sold to an end user with rights for permanent use` (pick it **before** the prices, see below) |
 | Subject Area | Leaf nodes only — category headers (Art, English Language Arts, Math, Science, Social Studies, …) are not selectable. Seen so far: Arithmetic, Basic Operations, Biology, Earth Sciences, Environment, General Science, Graphing, Music, Physics, U.S. History. "Other (Math)" exists — type `Other` and pick the one under the right category |
 | Answer Key | Included |
-| Copyright | Leave the default attestation ("original work") as is |
+| Copyright | Leave the default attestation ("original work") as is — only if the set passes the [AI policy](#ai-policy-in-force-since-2026-11-19) |
 
 ## Per-set fields (from `tpt-listing.txt`)
 
-- **Title** — as written (pattern `{Topic} {Type} | {Grade} | No Prep …`, under 80 chars).
-- **Description** — the description text, then a blank line (Enter, Enter) and a short "What's Included" list
+- **Title** and **Description** in `tpt-listing.txt` are AI drafts: the user must write their own versions first
+  (TPT bans titles and descriptions pasted from AI).
+- **Title** — the user's version (pattern `{Topic} {Type} | {Grade} | No Prep …`, under 80 chars).
+- **Description** — the user's description text, then a blank line (Enter, Enter) and a short "What's Included" list
   with `•` bullets (page counts, answer key pages, question count). Plain text; the editor is a rich-text box.
 - **Price** — the suggested price; used so far: $3.00 (13–19 pages) and $3.50 (18 pages).
 - **Multiple Licenses** — TPT auto-fills it (2.70 for $3.00, 3.15 for $3.50, 4.95 for a $5.50 bundle) and
@@ -138,25 +143,47 @@ Etsy's own Creativity Standards page could not be fetched (403); the points abov
 blogs: AI-made items are labelled "Designed by" the seller (not "Made by"), and the use of AI should be stated
 in the listing.
 
-## Selling outside TPT and AI policy (checked 2026-11-10 in the TPT Help Center)
+## Selling outside TPT (checked 2026-11-10 in the TPT Help Center)
 
 - **Basic Seller** may sell elsewhere, but TPT buyers must not pay a higher price than elsewhere, and a
   resource sold on TPT must not be free elsewhere. **Exclusive Seller** ($59.95/yr) may not sell digital
   educational resources (worksheets included) off TPT — do not join Exclusive if the set is also on Etsy.
 - A resource may not link buyers to another sales channel (no Etsy links inside the PDF), and each resource
   is listed once on TPT. Content Guidelines also say the work must be "your original authorship".
-- **AI:** at the 2026-10-08 Seller Town Hall TPT announced it is keeping the marketplace "AI free" and told
-  sellers to start replacing AI-generated content in existing listings (reported by Chalkbeat 2026-10-15 and
-  seller blogs). On 2026-11-10 the Help Center had **no** AI article — searches for "AI generated" and
-  "artificial intelligence" found nothing, and the Content Guidelines do not mention AI. Scope (AI-assisted
-  vs AI-generated), deadline and penalties are unpublished; TPT promised written guidance "in the coming
-  weeks". All page art and questions in this pipeline are AI-generated, so re-read the Content Guidelines
-  and the seller blog before listing a new set.
+
+## AI policy (in force since 2026-11-19)
+
+Read 2026-12-30: [What is TPT's AI Policy?](https://help.teacherspayteachers.com/hc/en-us/articles/55755257048340-What-is-TPT-s-AI-Policy)
+and [AI Policy FAQs](https://help.teacherspayteachers.com/hc/en-us/articles/55755918029204-AI-Policy-FAQs).
+TPT says it may change; re-read both before listing.
+
+Applies to new **and existing** listings: files, covers, thumbnails, previews, banners, titles and
+descriptions. The instructional design, content and voice must be the seller's own.
+
+| Allowed | Not allowed |
+|---------|-------------|
+| AI for brainstorming, research, outlining | Resources entirely or primarily AI-generated |
+| AI copy editing of your own writing | AI text with little or no editing |
+| AI images that support an original resource you designed | Covers or thumbnails that are entirely AI-generated |
+| AI borders and small graphics; photo cleanup, background removal, resizing | Titles and descriptions pasted from AI |
+| | Unedited AI translations; large volumes of low-effort AI resources |
+
+- **TPT's self-check** — if either answer is yes, the resource is not ready: would a reasonable person
+  conclude it was primarily AI-generated? Could another educator easily make something of equal value with AI?
+- **Review alone is not listed as enough.** TPT gives no percentage for "substantially edited"; if unsure,
+  ask TPT support.
+- **Enforcement** — internal tools and buyer reports flag resources, people decide. TPT normally emails first
+  and gives time to fix; it may remove resources, and close stores in egregious cases (e.g. many mass-produced
+  AI resources). Decisions can be appealed.
+- **Disclosure** — TPT will require disclosing select AI use in the future; not required yet.
+- **This pipeline** — AI writes the questions, titles and descriptions, so its sets do not pass as they are
+  (our reading, not a TPT ruling). Use a set as an outline: the user writes the questions, listing text and
+  cover; AI may check answers and copy-edit.
 
 ## Not tested
 
 - The "Google Drive" product type (`My-Products/New/Online-Resource`) — it was opened once and abandoned;
   whether it accepts the TPT-folder PDFs has not been checked.
-- TPT's AI-content rules in practice — no disclosure field appears in the listing form; see the section
-  above.
+- TPT's AI policy in practice — how much rewriting is enough, and whether the listing form now has a
+  disclosure field (there was none when last checked).
 - Large (21+ page) sets — expected size ~7–9 MB.
