@@ -14,13 +14,13 @@ const fallbackSteps = new Set()
 
 /**
  * Note that `step`'s LLM call was answered by `servedBy` instead of the requested
- * `model` (Groq → Gemini after Groq's daily limit). One note per step per run.
+ * `model` (Groq → Gemini / Cloudflare after a Groq limit). One note per step per run.
  * `message` overrides the default text when the caller knows a more specific reason.
  */
 export function noteModelFallback(step, servedBy, model, message) {
   if (!servedBy || servedBy === model || fallbackSteps.has(step)) return
   fallbackSteps.add(step)
-  addReviewNote('fallback', message ?? `${step}: Groq daily limit reached — answered by ${servedBy} instead of ${model}; spot-check this step's output`)
+  addReviewNote('fallback', message ?? `${step}: Groq daily limit or request-size limit hit — answered by ${servedBy} instead of ${model}; spot-check this step's output`)
 }
 
 export function reviewNotes() {

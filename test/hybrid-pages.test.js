@@ -89,7 +89,8 @@ describe('page illustration prompt', () => {
     const p = buildPageIllustrationPrompt('a red maple leaf')
     expect(p.startsWith(PAGE_ILLUSTRATION_STYLE)).toBe(true)
     expect(p).toContain('a red maple leaf')
-    expect(p.endsWith(NO_TEXT)).toBe(true)
+    expect(p.endsWith('a red maple leaf')).toBe(true)
+    expect(p).not.toMatch(/no text|equals|chalkboard|no numbers/i) // negations make FLUX draw them
     expect(buildPageIllustrationPrompt('word '.repeat(500)).length).toBeLessThanOrEqual(MAX_PROMPT_CHARS)
   })
 })

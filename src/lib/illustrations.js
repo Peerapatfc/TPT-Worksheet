@@ -76,6 +76,11 @@ export function pageIllustrationSubject(plan, page) {
   }
   if (theme) return theme.variants[Math.abs(Number(page?.pageNum) || 0) % theme.variants.length]
   const title = page?.content?.title || page?.title || ''
+  // An abstract set topic (money, fractions, …) with no concrete title word: draw its
+  // concrete objects. Page-title words ("find total value") read as printed text to FLUX
+  // and came back as a chalkboard reading "HOLIDAS TOAL".
+  const setObjects = topicObjects(plan?.setTitle, plan?.subject)
+  if (setObjects) return setObjects
   const words = [...new Set(clean(textFreeSubject(`${topicWords(title)} ${topicWords(plan?.setTitle)}`)).toLowerCase().split(/\s+/).filter(w => w.length > 2))]
   if (words.length) return `${capWords(words.join(' '), 6)} themed objects`
   const objects = topicObjects(title, plan?.setTitle, plan?.subject)
@@ -84,12 +89,17 @@ export function pageIllustrationSubject(plan, page) {
   return subj ? `cheerful ${capWords(subj.toLowerCase(), 4)} classroom objects` : DEFAULT_SUBJECT
 }
 
-/** Full FLUX prompt for a page spot illustration (style + subject + no-text guard). Pure. */
+/**
+ * Full FLUX prompt for a page spot illustration (style + subject). Pure.
+ * Deliberately NO "no text / no equations / no chalkboard" directive: FLUX schnell does
+ * not understand negation, and naming those things made it draw them (a chalkboard with
+ * "2 + = ·+" in 2 of 4 piggy-bank images; 0 of 6 without the directive). Text is kept
+ * out by the subject filter (`textFreeSubject`) instead.
+ */
 export function buildPageIllustrationPrompt(subject) {
-  const head = `${PAGE_ILLUSTRATION_STYLE}, single isolated subject centred on plain white, no picture frame, no frame, no border, ${NO_TEXT}. `
-  const tail = `. ${NO_TEXT}`
-  const s = (textFreeSubject(subject) || DEFAULT_SUBJECT).replace(/[.\s]+$/, '').slice(0, MAX_PROMPT_CHARS - head.length - tail.length)
-  return `${head}${s}${tail}`
+  const head = `${PAGE_ILLUSTRATION_STYLE}, single isolated subject centred on plain white, no frame, no border. `
+  const s = (textFreeSubject(subject) || DEFAULT_SUBJECT).replace(/[.\s]+$/, '').slice(0, MAX_PROMPT_CHARS - head.length)
+  return `${head}${s}`
 }
 
 export const COLORING_STYLE = "black and white colouring page for children, thick clean black outlines, simple shapes, no shading, no grey, no colour fill, plain white background"

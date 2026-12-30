@@ -95,3 +95,11 @@ describe('recheckConcurrency', () => {
     expect(recheckConcurrency({ RECHECK_CONCURRENCY: '0' })).toBe(1)
   })
 })
+
+describe('repairCharts unused fields', () => {
+  it('removes null or string chart/clock keys without a review note', () => {
+    const data = { pages: [{ pageNum: 2, chart: null, clock: null }, { pageNum: 3, chart: '', clock: 'none' }] }
+    expect(repairCharts(data)).toEqual([])
+    expect(data.pages).toEqual([{ pageNum: 2 }, { pageNum: 3 }])
+  })
+})

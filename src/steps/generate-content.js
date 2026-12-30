@@ -12,6 +12,10 @@ import { validateClock, clockQuestions, CLOCK_MINUTES, CLOCK_LIMITS } from '../l
 import { isHybridRenderer } from '../config/renderer.js'
 import { generateHybridContent } from './hybrid-content.js'
 
+// gpt-oss fills fields that do not apply with null or "", and Groq 400s the whole call
+// (tool_use_failed) if that breaks the schema. repairCharts drops those values.
+const unused = (schema) => ({ anyOf: [schema, { type: 'null' }, { type: 'string' }] })
+
 const contentTool = {
   type: 'function',
   function: {
@@ -28,13 +32,13 @@ const contentTool = {
               pageNum: { type: 'integer' },
               title: { type: 'string' },
               imageSpec: { type: 'string', description: 'Exact visual data spec, or empty string if no visualization (always empty when chart is set)' },
-              chart: {
+              chart: unused({
                 type: 'object',
                 description: 'ONLY for a picture graph, bar graph, or simple category/number table. Drawn exactly by code — omit for every other page.',
                 properties: {
                   type: { type: 'string', enum: CHART_TYPES },
                   title: { type: 'string' },
-                  icon: { type: 'string', enum: CHART_ICONS, description: 'pictograph only' },
+                  icon: { type: 'string', description: `pictograph only: ${CHART_ICONS.join(', ')}` },
                   unit: { type: 'string', description: 'singular noun one icon/unit stands for, e.g. "acorn"' },
                   labelHeader: { type: 'string', description: 'table only: first column header' },
                   valueHeader: { type: 'string', description: 'table only: second column header' },
@@ -48,8 +52,8 @@ const contentTool = {
                   },
                 },
                 required: ['type', 'title', 'categories'],
-              },
-              clock: {
+              }),
+              clock: unused({
                 type: 'object',
                 description: 'ONLY for a "what time does the clock show?" page (analog clocks to read). Drawn exactly by code, which also writes the questions and answers — omit for every other page.',
                 properties: {
@@ -67,7 +71,7 @@ const contentTool = {
                   },
                 },
                 required: ['title', 'clocks'],
-              },
+              }),
               questions: {
                 type: 'array',
                 items: {
@@ -247,6 +251,9 @@ Call the generate_page_content function with content for all pages.`
 export function repairCharts(contentData) {
   const notes = []
   for (const page of contentData?.pages ?? []) {
+    for (const key of ['chart', 'clock']) {
+      if (key in page && (typeof page[key] !== 'object' || page[key] === null)) delete page[key]
+    }
     if (!page.chart) continue
     const { chart, changed } = repairChart(page.chart)
     if (chart === null) {
@@ -348,6 +355,14 @@ export function noPrintedOptionsIssue(question, answer) {
 /** True for a validateSchema issue about a blank answer. Pure — exported for unit testing. */
 export function isEmptyAnswerIssue(issue) {
   return /empty answer/.test(issue)
+}
+
+// Blank answers cannot ship, so they outrank the issue count when picking an attempt.
+function isBetterAttempt(issues, best) {
+  if (!best) return true
+  const blanks = list => list.filter(isEmptyAnswerIssue).length
+  const diff = blanks(issues) - blanks(best.issues)
+  return diff < 0 || (diff === 0 && issues.length < best.issues.length)
 }
 
 // A rewrite that turns a question into one about where something sits on the
@@ -614,7 +629,7 @@ export async function generateContent(plan) {
 
     const repairNotes = repairCharts(candidate)
     const issues = validateSchema(candidate, contentPages, plan.packageType)
-    if (!best || issues.length < best.issues.length) best = { data: candidate, issues, repairNotes }
+    if (isBetterAttempt(issues, best)) best = { data: candidate, issues, repairNotes }
     if (issues.length === 0) break
     console.warn(`generateContent schema (attempt ${attempt}/${MAX_RETRIES + 1}): ${issues.join(', ')}`)
   }
@@ -669,7 +684,7 @@ export async function legacyContentForPages(plan, pages) {
     if (!candidate) continue
     const repairNotes = repairCharts(candidate)
     const issues = validateSchema(candidate, pages, plan.packageType)
-    if (!best || issues.length < best.issues.length) best = { data: candidate, issues, repairNotes }
+    if (isBetterAttempt(issues, best)) best = { data: candidate, issues, repairNotes }
     if (issues.length === 0) break
   }
   if (!best) return []
