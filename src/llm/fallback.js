@@ -1,6 +1,7 @@
-// Free-tier fallback: when Groq's daily token quota (TPD) is spent, retrying is
-// pointless (the reset hint is ~15 min+), so the same request goes to Cloudflare
-// Workers AI gpt-oss-120b (free 10k neurons/day, OpenAI-compatible endpoint).
+// Free-tier fallback: when Groq's daily token quota (TPD) is spent, or one request
+// is bigger than its per-minute limit (413), waiting does not help, so the same
+// request goes to Cloudflare Workers AI gpt-oss-120b (free 10k neurons/day,
+// OpenAI-compatible endpoint).
 
 /** True for a Groq 429 that says the DAILY token quota is gone (a per-minute 429 is left to withRetry). Pure. */
 export function isDailyQuota(err) {
@@ -62,7 +63,7 @@ export function asToolCallResult(result, toolName) {
 
 /**
  * Wrap an OpenAI-compatible client so chat.completions.create falls back to the
- * secondary client on a daily-quota 429. Only that one method is wrapped — the
+ * secondary client on a daily-quota 429 or a 413. Only that one method is wrapped — the
  * only one the Groq call sites use. Pure apart from the injected clients.
  */
 export function withDailyQuotaFallback(primary, getSecondary, { enabled = cloudflareConfigured, warn = console.warn } = {}) {
@@ -73,8 +74,9 @@ export function withDailyQuotaFallback(primary, getSecondary, { enabled = cloudf
           try {
             return await primary.chat.completions.create(params, options)
           } catch (err) {
-            if (!isDailyQuota(err) || !enabled()) throw err
-            warn('Groq daily token quota reached — falling back to Cloudflare Workers AI')
+            const tooLarge = err?.status === 413
+            if (!(tooLarge || isDailyQuota(err)) || !enabled()) throw err
+            warn(`Groq ${tooLarge ? 'request too large for its per-minute limit' : 'daily token quota reached'} — falling back to Cloudflare Workers AI`)
             const cfParams = toCloudflareParams(params)
             const result = await getSecondary().chat.completions.create(cfParams, options)
             // Tag who answered (cost + review note), like groq-fallback.js does for Gemini.

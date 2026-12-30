@@ -1,6 +1,7 @@
 // Exact Groq request bodies the legacy (PAGE_RENDERER unset) content + recheck steps sent
 // before the hybrid content step was added — captured from origin/master 48f251c with a stubbed fetch,
-// then re-captured after merging feat/plan-render-split (adds the code-drawn `clock` schema + prompt line) and again after adding the `answerAudit` recheck field (generate-content.js).
+// then re-captured after merging feat/plan-render-split (adds the code-drawn `clock` schema + prompt line) and again after adding the `answerAudit` recheck field (generate-content.js),
+// and once more when chart/clock began accepting null/strings and chart.icon lost its enum.
 // test/legacy-content-snapshot.test.js asserts the default path still sends these byte for byte.
 export default [
   {
@@ -31,104 +32,117 @@ export default [
                       "description": "Exact visual data spec, or empty string if no visualization (always empty when chart is set)"
                     },
                     "chart": {
-                      "type": "object",
-                      "description": "ONLY for a picture graph, bar graph, or simple category/number table. Drawn exactly by code — omit for every other page.",
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "pictograph",
-                            "bar",
-                            "table"
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "description": "ONLY for a picture graph, bar graph, or simple category/number table. Drawn exactly by code — omit for every other page.",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "pictograph",
+                                "bar",
+                                "table"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "icon": {
+                              "type": "string",
+                              "description": "pictograph only: circle, star, square, heart, triangle"
+                            },
+                            "unit": {
+                              "type": "string",
+                              "description": "singular noun one icon/unit stands for, e.g. \"acorn\""
+                            },
+                            "labelHeader": {
+                              "type": "string",
+                              "description": "table only: first column header"
+                            },
+                            "valueHeader": {
+                              "type": "string",
+                              "description": "table only: second column header"
+                            },
+                            "categories": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "label",
+                                  "value"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "title",
+                            "categories"
                           ]
                         },
-                        "title": {
+                        {
+                          "type": "null"
+                        },
+                        {
                           "type": "string"
-                        },
-                        "icon": {
-                          "type": "string",
-                          "enum": [
-                            "circle",
-                            "star",
-                            "square",
-                            "heart",
-                            "triangle"
-                          ],
-                          "description": "pictograph only"
-                        },
-                        "unit": {
-                          "type": "string",
-                          "description": "singular noun one icon/unit stands for, e.g. \"acorn\""
-                        },
-                        "labelHeader": {
-                          "type": "string",
-                          "description": "table only: first column header"
-                        },
-                        "valueHeader": {
-                          "type": "string",
-                          "description": "table only: second column header"
-                        },
-                        "categories": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "label": {
-                                "type": "string"
-                              },
-                              "value": {
-                                "type": "integer"
-                              }
-                            },
-                            "required": [
-                              "label",
-                              "value"
-                            ]
-                          }
                         }
-                      },
-                      "required": [
-                        "type",
-                        "title",
-                        "categories"
                       ]
                     },
                     "clock": {
-                      "type": "object",
-                      "description": "ONLY for a \"what time does the clock show?\" page (analog clocks to read). Drawn exactly by code, which also writes the questions and answers — omit for every other page.",
-                      "properties": {
-                        "title": {
-                          "type": "string"
-                        },
-                        "clocks": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "hour": {
-                                "type": "integer",
-                                "description": "1-12"
-                              },
-                              "minute": {
-                                "type": "integer",
-                                "enum": [
-                                  0,
-                                  15,
-                                  30,
-                                  45
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "description": "ONLY for a \"what time does the clock show?\" page (analog clocks to read). Drawn exactly by code, which also writes the questions and answers — omit for every other page.",
+                          "properties": {
+                            "title": {
+                              "type": "string"
+                            },
+                            "clocks": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "hour": {
+                                    "type": "integer",
+                                    "description": "1-12"
+                                  },
+                                  "minute": {
+                                    "type": "integer",
+                                    "enum": [
+                                      0,
+                                      15,
+                                      30,
+                                      45
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "hour",
+                                  "minute"
                                 ]
                               }
-                            },
-                            "required": [
-                              "hour",
-                              "minute"
-                            ]
-                          }
+                            }
+                          },
+                          "required": [
+                            "title",
+                            "clocks"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
                         }
-                      },
-                      "required": [
-                        "title",
-                        "clocks"
                       ]
                     },
                     "questions": {
@@ -211,104 +225,117 @@ export default [
                       "description": "Exact visual data spec, or empty string if no visualization (always empty when chart is set)"
                     },
                     "chart": {
-                      "type": "object",
-                      "description": "ONLY for a picture graph, bar graph, or simple category/number table. Drawn exactly by code — omit for every other page.",
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "pictograph",
-                            "bar",
-                            "table"
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "description": "ONLY for a picture graph, bar graph, or simple category/number table. Drawn exactly by code — omit for every other page.",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "pictograph",
+                                "bar",
+                                "table"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "icon": {
+                              "type": "string",
+                              "description": "pictograph only: circle, star, square, heart, triangle"
+                            },
+                            "unit": {
+                              "type": "string",
+                              "description": "singular noun one icon/unit stands for, e.g. \"acorn\""
+                            },
+                            "labelHeader": {
+                              "type": "string",
+                              "description": "table only: first column header"
+                            },
+                            "valueHeader": {
+                              "type": "string",
+                              "description": "table only: second column header"
+                            },
+                            "categories": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "label",
+                                  "value"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "title",
+                            "categories"
                           ]
                         },
-                        "title": {
+                        {
+                          "type": "null"
+                        },
+                        {
                           "type": "string"
-                        },
-                        "icon": {
-                          "type": "string",
-                          "enum": [
-                            "circle",
-                            "star",
-                            "square",
-                            "heart",
-                            "triangle"
-                          ],
-                          "description": "pictograph only"
-                        },
-                        "unit": {
-                          "type": "string",
-                          "description": "singular noun one icon/unit stands for, e.g. \"acorn\""
-                        },
-                        "labelHeader": {
-                          "type": "string",
-                          "description": "table only: first column header"
-                        },
-                        "valueHeader": {
-                          "type": "string",
-                          "description": "table only: second column header"
-                        },
-                        "categories": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "label": {
-                                "type": "string"
-                              },
-                              "value": {
-                                "type": "integer"
-                              }
-                            },
-                            "required": [
-                              "label",
-                              "value"
-                            ]
-                          }
                         }
-                      },
-                      "required": [
-                        "type",
-                        "title",
-                        "categories"
                       ]
                     },
                     "clock": {
-                      "type": "object",
-                      "description": "ONLY for a \"what time does the clock show?\" page (analog clocks to read). Drawn exactly by code, which also writes the questions and answers — omit for every other page.",
-                      "properties": {
-                        "title": {
-                          "type": "string"
-                        },
-                        "clocks": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "hour": {
-                                "type": "integer",
-                                "description": "1-12"
-                              },
-                              "minute": {
-                                "type": "integer",
-                                "enum": [
-                                  0,
-                                  15,
-                                  30,
-                                  45
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "description": "ONLY for a \"what time does the clock show?\" page (analog clocks to read). Drawn exactly by code, which also writes the questions and answers — omit for every other page.",
+                          "properties": {
+                            "title": {
+                              "type": "string"
+                            },
+                            "clocks": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "hour": {
+                                    "type": "integer",
+                                    "description": "1-12"
+                                  },
+                                  "minute": {
+                                    "type": "integer",
+                                    "enum": [
+                                      0,
+                                      15,
+                                      30,
+                                      45
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "hour",
+                                  "minute"
                                 ]
                               }
-                            },
-                            "required": [
-                              "hour",
-                              "minute"
-                            ]
-                          }
+                            }
+                          },
+                          "required": [
+                            "title",
+                            "clocks"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
                         }
-                      },
-                      "required": [
-                        "title",
-                        "clocks"
                       ]
                     },
                     "questions": {
@@ -391,104 +418,117 @@ export default [
                       "description": "Exact visual data spec, or empty string if no visualization (always empty when chart is set)"
                     },
                     "chart": {
-                      "type": "object",
-                      "description": "ONLY for a picture graph, bar graph, or simple category/number table. Drawn exactly by code — omit for every other page.",
-                      "properties": {
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "pictograph",
-                            "bar",
-                            "table"
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "description": "ONLY for a picture graph, bar graph, or simple category/number table. Drawn exactly by code — omit for every other page.",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "pictograph",
+                                "bar",
+                                "table"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "icon": {
+                              "type": "string",
+                              "description": "pictograph only: circle, star, square, heart, triangle"
+                            },
+                            "unit": {
+                              "type": "string",
+                              "description": "singular noun one icon/unit stands for, e.g. \"acorn\""
+                            },
+                            "labelHeader": {
+                              "type": "string",
+                              "description": "table only: first column header"
+                            },
+                            "valueHeader": {
+                              "type": "string",
+                              "description": "table only: second column header"
+                            },
+                            "categories": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "value": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "label",
+                                  "value"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "title",
+                            "categories"
                           ]
                         },
-                        "title": {
+                        {
+                          "type": "null"
+                        },
+                        {
                           "type": "string"
-                        },
-                        "icon": {
-                          "type": "string",
-                          "enum": [
-                            "circle",
-                            "star",
-                            "square",
-                            "heart",
-                            "triangle"
-                          ],
-                          "description": "pictograph only"
-                        },
-                        "unit": {
-                          "type": "string",
-                          "description": "singular noun one icon/unit stands for, e.g. \"acorn\""
-                        },
-                        "labelHeader": {
-                          "type": "string",
-                          "description": "table only: first column header"
-                        },
-                        "valueHeader": {
-                          "type": "string",
-                          "description": "table only: second column header"
-                        },
-                        "categories": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "label": {
-                                "type": "string"
-                              },
-                              "value": {
-                                "type": "integer"
-                              }
-                            },
-                            "required": [
-                              "label",
-                              "value"
-                            ]
-                          }
                         }
-                      },
-                      "required": [
-                        "type",
-                        "title",
-                        "categories"
                       ]
                     },
                     "clock": {
-                      "type": "object",
-                      "description": "ONLY for a \"what time does the clock show?\" page (analog clocks to read). Drawn exactly by code, which also writes the questions and answers — omit for every other page.",
-                      "properties": {
-                        "title": {
-                          "type": "string"
-                        },
-                        "clocks": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "hour": {
-                                "type": "integer",
-                                "description": "1-12"
-                              },
-                              "minute": {
-                                "type": "integer",
-                                "enum": [
-                                  0,
-                                  15,
-                                  30,
-                                  45
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "description": "ONLY for a \"what time does the clock show?\" page (analog clocks to read). Drawn exactly by code, which also writes the questions and answers — omit for every other page.",
+                          "properties": {
+                            "title": {
+                              "type": "string"
+                            },
+                            "clocks": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "hour": {
+                                    "type": "integer",
+                                    "description": "1-12"
+                                  },
+                                  "minute": {
+                                    "type": "integer",
+                                    "enum": [
+                                      0,
+                                      15,
+                                      30,
+                                      45
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "hour",
+                                  "minute"
                                 ]
                               }
-                            },
-                            "required": [
-                              "hour",
-                              "minute"
-                            ]
-                          }
+                            }
+                          },
+                          "required": [
+                            "title",
+                            "clocks"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
                         }
-                      },
-                      "required": [
-                        "title",
-                        "clocks"
                       ]
                     },
                     "questions": {

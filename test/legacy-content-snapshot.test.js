@@ -61,3 +61,19 @@ describe('legacy content path is unchanged', () => {
     expect(bodies[0].messages[0].content).not.toContain('imageSpec')
   })
 })
+
+// gpt-oss fills fields that do not apply with null/"", and Groq 400s the whole call
+// (tool_use_failed) when that breaks the schema.
+describe('content tool schema tolerates what the model sends for unused fields', () => {
+  const props = expected[0].tools[0].function.parameters.properties.pages.items.properties
+
+  for (const field of ['chart', 'clock']) {
+    it(`${field} may be an object, null or a string`, () => {
+      expect(props[field].anyOf?.map(s => s.type)).toEqual(['object', 'null', 'string'])
+    })
+  }
+
+  it('does not reject a chart over an unknown icon (the renderer draws a circle)', () => {
+    expect((props.chart.anyOf?.[0] ?? props.chart).properties.icon.enum).toBeUndefined()
+  })
+})

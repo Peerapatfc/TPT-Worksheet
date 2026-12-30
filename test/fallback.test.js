@@ -83,3 +83,25 @@ describe('withDailyQuotaFallback', () => {
     }
   })
 })
+
+// A request bigger than Groq's per-minute token limit can never pass by waiting.
+describe('request too large (413)', () => {
+  const tooLarge = err(413, 'Request too large for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Requested 9775')
+
+  it('goes to Cloudflare and says why', async () => {
+    const primary = client(async () => { throw tooLarge })
+    const secondary = client(async () => ({ choices: [{ message: { content: '{"a":"1"}' } }] }))
+    const warn = vi.fn()
+    const wrapped = withDailyQuotaFallback(primary, () => secondary, { enabled: () => true, warn })
+    const result = await wrapped.chat.completions.create({ model: 'openai/gpt-oss-120b', tools: [tool], tool_choice: forced, messages: [] })
+    expect(result.choices[0].message.tool_calls[0].function.arguments).toBe('{"a":"1"}')
+    expect(result.servedBy).toBe('@cf/openai/gpt-oss-120b')
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/too large.*falling back/i))
+  })
+
+  it('is thrown unchanged when Cloudflare is not configured', async () => {
+    const primary = client(async () => { throw tooLarge })
+    const wrapped = withDailyQuotaFallback(primary, () => null, { enabled: () => false })
+    await expect(wrapped.chat.completions.create({ model: 'm', messages: [] })).rejects.toBe(tooLarge)
+  })
+})
